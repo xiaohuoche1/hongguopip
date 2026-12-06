@@ -35,6 +35,8 @@ static void JBApplyFloatSize(NSInteger preset);
 static void JBToggleFloatFill(void);
 static AVPlayer *JBFindAnyPlayer(void);
 static void JBHideFloatWindow(void);
+static BOOL JBChromeEnabled(void);
+static void JBApplyAppChrome(BOOL hide);
 
 #pragma mark - 日志
 
@@ -1170,6 +1172,14 @@ static const void *kJBMenuRowHandler = &kJBMenuRowHandler;
             JBBallFlashText(@"跟随设置");
         });
     }
+    add(JBChromeEnabled() ? @"隐藏 App 控件：已开（点击关闭）" : @"隐藏 App 控件：已关（点击开启纯净全屏）", ^{
+        NSUserDefaults *dd = [JBPrefs defaults];
+        BOOL now = JBChromeEnabled();
+        [dd setBool:!now forKey:@"JBHideAppUI"];
+        [dd synchronize];
+        JBApplyAppChrome(!now);
+        JBBallFlashText(!now ? @"纯净全屏" : @"恢复控件");
+    });
     add(@"悬浮球归位", ^{
         JBBallController *ss = weakSelf;
         [ss resetPosition];
@@ -1487,6 +1497,64 @@ static BOOL gSkippedOutro = NO;
 
 @end
 
+
+
+#pragma mark - 纯净全屏：隐藏 App 自带控件（只留视频）
+
+static NSMutableArray *gHiddenChrome = nil;      // 元素：@[@(原alpha), view]
+
+static BOOL JBLayerHasPlayer(CALayer *l, NSInteger d) {
+    if (!l || d > 30) return NO;
+    if ([l isKindOfClass:[AVPlayerLayer class]]) return YES;
+    for (CALayer *sub in l.sublayers) {
+        if (JBLayerHasPlayer(sub, d + 1)) return YES;
+    }
+    return NO;
+}
+
+static void JBChromeWalk(UIView *parent, NSInteger depth) {
+    if (!parent || depth > 30) return;
+    for (UIView *sub in [parent.subviews copy]) {
+        if (sub.alpha < 0.02 && ![gHiddenChrome containsObject:sub]) continue;
+        if (JBLayerHasPlayer(sub.layer, 0)) {
+            JBChromeWalk(sub, depth + 1);        // 视频所在分支保留，继续往下扒
+            continue;
+        }
+        if (sub.hidden) continue;
+        BOOL already = NO;
+        for (NSArray *rec in gHiddenChrome) {
+            if (rec.count == 2 && rec[1] == sub) { already = YES; break; }
+        }
+        if (!already) {
+            [gHiddenChrome addObject:@[@(sub.alpha), sub]];
+            sub.alpha = 0.0;
+        }
+    }
+}
+
+static BOOL JBChromeEnabled(void) {
+    NSUserDefaults *d = [JBPrefs defaults];
+    return [d objectForKey:@"JBHideAppUI"] ? [d boolForKey:@"JBHideAppUI"] : NO;
+}
+
+static void JBApplyAppChrome(BOOL hide) {
+    if (hide) {
+        if (!gHiddenChrome) gHiddenChrome = [NSMutableArray array];
+        for (UIWindow *w in [UIApplication sharedApplication].windows) {
+            if (w.windowLevel >= UIWindowLevelAlert + 600.0) continue;
+            if (w.hidden || w.alpha < 0.02) continue;
+            JBChromeWalk(w, 0);
+        }
+    } else {
+        for (NSArray *rec in gHiddenChrome) {
+            if (rec.count != 2) continue;
+            UIView *v = rec[1];
+            v.alpha = [rec[0] doubleValue];
+        }
+        [gHiddenChrome removeAllObjects];
+        gHiddenChrome = nil;
+    }
+}
 
 #pragma mark - 自建悬浮小窗（剧名 / 集数 / 可拖动进度条 / 自由改尺寸）
 
