@@ -71,7 +71,9 @@ jobs:
           find /tmp/fix/root -name '.DS_Store' -delete
 
           VER=$(awk '/^Version:/{print $2}' /tmp/fix/root/DEBIAN/control)
+          VER=${VER%-test}
           echo "VER=$VER" >> $GITHUB_ENV
+          echo "版本号（去测试后缀）：$VER"
           rm -f packages/*.deb
           dpkg-deb --root-owner-group -b /tmp/fix/root "packages/${PKG}_${VER}_${SCHEME}.deb"
 
