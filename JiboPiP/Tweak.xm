@@ -34,6 +34,7 @@ static BOOL JBToggleFloat(void);
 static void JBApplyFloatSize(NSInteger preset);
 static void JBToggleFloatFill(void);
 static AVPlayer *JBFindAnyPlayer(void);
+static __weak AVPlayer *gLastPlayer;
 static void JBHideFloatWindow(void);
 static BOOL JBChromeEnabled(void);
 static void JBApplyAppChrome(BOOL hide);
@@ -1087,8 +1088,18 @@ static const void *kJBMenuRowHandler = &kJBMenuRowHandler;
     if (self.menuOverlay) { [self dismissMenu]; return; }
     if (!self.win) { JBLog(@"长按：悬浮球窗口不存在"); return; }
 
+    CGRect full = [UIScreen mainScreen].bounds;
+    if (self.win.frame.size.width < full.size.width - 1.0 || self.win.frame.size.height < full.size.height - 1.0) {
+        self.win.frame = full;                       // 窗口尺寸不对的话触摸根本进不来
+    }
+    if (self.win.rootViewController.view.frame.size.width < 1.0) {
+        self.win.rootViewController.view.frame = full;
+    }
+    self.win.userInteractionEnabled = YES;
+
     CGRect sb = self.win.bounds;
-    if (sb.size.width < 100.0 || sb.size.height < 100.0) sb = [UIScreen mainScreen].bounds;
+    if (sb.size.width < 100.0 || sb.size.height < 100.0) sb = full;
+    JBLog(@"菜单：window=%@ overlay=%@", NSStringFromCGRect(self.win.frame), NSStringFromCGRect(sb));
 
     UIControl *ov = [[UIControl alloc] initWithFrame:sb];
     ov.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.35];
@@ -1618,8 +1629,10 @@ static AVPlayerLayer *JBFindAppPlayerLayer(void) {
     return nil;
 }
 
-/// 能拿到的任一个播放器：先 KVC/控制器链，再layer，最后兜底全窗口
+/// 能拿到的任一个播放器：hook 记录 > KVC/控制器链 > layer > 全窗口
 static AVPlayer *JBFindAnyPlayer(void) {
+    AVPlayer *lp = gLastPlayer;
+    if (lp && lp.currentItem) return lp;
     AVPlayer *p = JBFindPlayer();
     if (p) return p;
     AVPlayerLayer *pl = JBFindAppPlayerLayer();
@@ -2160,6 +2173,24 @@ static BOOL JBToggleFloat(void) {
 }
 
 #pragma mark - Hook：画中画状态
+
+%hook AVPlayerLayer
+
+- (void)setPlayer:(AVPlayer *)player {
+    %orig;
+    if (player) gLastPlayer = player;
+}
+
+%end
+
+%hook AVPlayerViewController
+
+- (void)setPlayer:(AVPlayer *)player {
+    %orig;
+    if (player) gLastPlayer = player;
+}
+
+%end
 
 %hook AVPictureInPictureController
 
