@@ -17,6 +17,11 @@ extern const char *kJBBallSize;
 extern const char *kJBBallAlpha;
 /// 悬浮球贴边（int：0 = 靠左，1 = 靠右）
 extern const char *kJBEdgeSide;
+/// 拖动后贴边吸附（bool，默认关 = 停在任意位置）
+extern const char *kJBSnapEdge;
+/// 自由位置：球心在屏幕上的归一化坐标（double，-1 表示未设置）
+extern const char *kJBFreeX;
+extern const char *kJBFreeY;
 /// 悬浮球纵向位置比例（double，0 – 1）
 extern const char *kJBBallY;
 

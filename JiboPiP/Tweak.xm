@@ -800,6 +800,21 @@ static void JBBallFlashText(NSString *text) {
     CGFloat margin = 8.0;
     CGFloat win = size + 16.0;
 
+    // 自由定位：停在用户松手的位置，中间也行
+    if (![JBPrefs boolKey:kJBSnapEdge default:NO]) {
+        CGFloat nx = [JBPrefs doubleKey:kJBFreeX default:-1.0];
+        CGFloat ny = [JBPrefs doubleKey:kJBFreeY default:-1.0];
+        if (nx >= 0.0 && ny >= 0.0) {
+            CGFloat cx = nx * sb.size.width;
+            CGFloat cy = ny * sb.size.height;
+            CGFloat x = cx - win * 0.5;
+            CGFloat y = cy - win * 0.5;
+            x = MAX(margin, MIN(sb.size.width - win - margin, x));
+            y = MAX(60.0, MIN(sb.size.height - win - 40.0, y));
+            return CGRectMake(x, y, win, win);
+        }
+    }
+
     CGFloat minY = 88.0;
     CGFloat maxY = sb.size.height - win - 120.0;
     if (maxY < minY) maxY = minY;
@@ -832,9 +847,13 @@ static void JBBallFlashText(NSString *text) {
 }
 
 - (void)resetPosition {
-    [[JBPrefs defaults] setInteger:1 forKey:[NSString stringWithUTF8String:kJBEdgeSide]];
-    [[JBPrefs defaults] setDouble:0.62 forKey:[NSString stringWithUTF8String:kJBBallY]];
-    [[JBPrefs defaults] synchronize];
+    NSUserDefaults *d = [JBPrefs defaults];
+    [d setInteger:1 forKey:[NSString stringWithUTF8String:kJBEdgeSide]];
+    [d setDouble:0.62 forKey:[NSString stringWithUTF8String:kJBBallY]];
+    [d setDouble:-1.0 forKey:[NSString stringWithUTF8String:kJBFreeX]];
+    [d setDouble:-1.0 forKey:[NSString stringWithUTF8String:kJBFreeY]];
+    [d synchronize];
+    [JBPrefs invalidate];
     [self applyPositionAnimated:YES];
     [self.ball flashText:@"归位"];
 }
@@ -865,6 +884,18 @@ static void JBBallFlashText(NSString *text) {
 
         CGRect sb = [self screenBounds];
         NSInteger side = (self.win.center.x < sb.size.width * 0.5) ? 0 : 1;
+
+        if (![JBPrefs boolKey:kJBSnapEdge default:NO]) {
+            CGFloat nx = MAX(0.0, MIN(1.0, self.win.center.x / MAX(1.0, sb.size.width)));
+            CGFloat ny = MAX(0.0, MIN(1.0, self.win.center.y / MAX(1.0, sb.size.height)));
+            NSUserDefaults *d = [JBPrefs defaults];
+            [d setDouble:nx forKey:[NSString stringWithUTF8String:kJBFreeX]];
+            [d setDouble:ny forKey:[NSString stringWithUTF8String:kJBFreeY]];
+            [d synchronize];
+            [JBPrefs invalidate];
+            [self applyPositionAnimated:NO];
+            return;
+        }
 
         CGFloat size = [self ballSize];
         CGFloat win = size + 16.0;

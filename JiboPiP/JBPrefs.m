@@ -10,6 +10,9 @@ const char *kJBBallSize         = "JBBallSize";
 const char *kJBBallAlpha        = "JBBallAlpha";
 const char *kJBEdgeSide         = "JBEdgeSide";
 const char *kJBBallY            = "JBBallY";
+const char *kJBSnapEdge         = "JBSnapEdge";
+const char *kJBFreeX            = "JBFreeX";
+const char *kJBFreeY            = "JBFreeY";
 
 const char *kJBTapAction        = "JBTapAction";
 const char *kJBAspect           = "JBAspect";

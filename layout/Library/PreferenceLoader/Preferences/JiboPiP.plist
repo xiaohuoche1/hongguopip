@@ -11,13 +11,11 @@
 		<key>detail</key>
 		<string>JBPPrefListController</string>
 		<key>icon</key>
-		<string>JiboPiP.png</string>
+		<string>HongguoPiP.png</string>
 		<key>isController</key>
 		<true/>
 		<key>label</key>
 		<string>红果小窗</string>
 	</dict>
-	<key>title</key>
-	<string>红果小窗</string>
 </dict>
 </plist>
