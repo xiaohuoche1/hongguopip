@@ -98,6 +98,40 @@ static void JBBallRegisterPip(id c) {
     }
 }
 
+static void JBBallPrepareAudioSession(void) {
+    AVAudioSession *s = [AVAudioSession sharedInstance];
+    NSError *err = nil;
+    @try {
+        [s setCategory:AVAudioSessionCategoryPlayback
+                  mode:AVAudioSessionModeMoviePlayback
+               options:AVAudioSessionCategoryOptionAllowBluetooth
+                 error:&err];
+    } @catch (NSException *e) { (void)e; }
+    @try { [s setActive:YES error:&err]; } @catch (NSException *e) { (void)e; }
+    if (err) JBLogBall(@"音频会话设置：%@", err.localizedDescription);
+}
+
+static AVPictureInPictureController *JBBallFindPipInVC(UIViewController *vc, NSInteger depth) {
+    if (!vc || depth > 12) return nil;
+    if ([vc isKindOfClass:[AVPlayerViewController class]]) {
+        for (NSString *k in @[@"pipController", @"pictureInPictureController", @"_pipController"]) {
+            @try {
+                id v = [vc valueForKey:k];
+                if ([v isKindOfClass:[AVPictureInPictureController class]]) {
+                    JBBallRegisterPip(v);
+                    return (AVPictureInPictureController *)v;
+                }
+            } @catch (NSException *e) { (void)e; }
+        }
+    }
+    for (UIViewController *c in vc.childViewControllers) {
+        AVPictureInPictureController *r = JBBallFindPipInVC(c, depth + 1);
+        if (r) return r;
+    }
+    if (vc.presentedViewController) return JBBallFindPipInVC(vc.presentedViewController, depth + 1);
+    return nil;
+}
+
 static AVPictureInPictureController *JBBallFindPip(void) {
     if (gOwnPip) return gOwnPip;
     if (gPipTable) {
@@ -106,6 +140,11 @@ static AVPictureInPictureController *JBBallFindPip(void) {
         }
     }
     if (gLastPip) return gLastPip;
+
+    for (UIWindow *w in JBBallAllWindows()) {
+        AVPictureInPictureController *r = JBBallFindPipInVC(w.rootViewController, 0);
+        if (r) return r;
+    }
 
     // 没有现成的就自己造一个（红果自定义播放器里也能用）
     AVPlayerLayer *layer = nil;
@@ -130,6 +169,7 @@ static AVPictureInPictureController *JBBallFindPip(void) {
 }
 
 static void JBBallStartPipRetry(NSInteger left) {
+    JBBallPrepareAudioSession();
     AVPictureInPictureController *c = JBBallFindPip();
     if (!c) {
         JBLogBall(@"没找到画中画控制器");
@@ -151,6 +191,7 @@ static void JBBallStartPipRetry(NSInteger left) {
 }
 
 static void JBBallTogglePip(void) {
+    JBBallPrepareAudioSession();
     AVPictureInPictureController *c = JBBallFindPip();
     BOOL running = c ? [c isPictureInPictureActive] : gPipActive;
     if (running) {
