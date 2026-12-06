@@ -25,6 +25,7 @@ static void JBPostPrefsChanged(void) {
 @property (nonatomic, strong) CAGradientLayer *ballGrad;
 @property (nonatomic, strong) UILabel *ballText;
 @property (nonatomic, strong) UILabel *metaLabel;
+@property (nonatomic, strong) NSMutableArray<UILabel *> *pillViews;
 - (void)refresh;
 @end
 
@@ -66,7 +67,7 @@ static void JBPostPrefsChanged(void) {
         [self addSubview:_titleLabel];
 
         _subLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-        _subLabel.text = @"悬浮球 · 一键画中画 · 尺寸可调";
+        _subLabel.text = @"悬浮球 · 纯视频 · 一键小窗";
         _subLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.88];
         _subLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium];
         [self addSubview:_subLabel];
@@ -99,6 +100,18 @@ static void JBPostPrefsChanged(void) {
         _ballText.textAlignment = NSTextAlignmentCenter;
         [_ballView addSubview:_ballText];
         [self addSubview:_ballView];
+
+        _pillViews = [NSMutableArray array];
+        for (NSInteger i = 0; i < 3; i++) {
+            UILabel *pill = [[UILabel alloc] initWithFrame:CGRectZero];
+            pill.textColor = [UIColor whiteColor];
+            pill.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold];
+            pill.textAlignment = NSTextAlignmentCenter;
+            pill.layer.cornerRadius = 10.0;
+            pill.clipsToBounds = YES;
+            [_pillViews addObject:pill];
+            [self addSubview:pill];
+        }
 
         _metaLabel = [[UILabel alloc] initWithFrame:CGRectZero];
         _metaLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.85];
@@ -134,7 +147,17 @@ static void JBPostPrefsChanged(void) {
     self.ballText.frame = self.ballView.bounds;
     self.ballText.font = [UIFont systemFontOfSize:ballSide * 0.30 weight:UIFontWeightHeavy];
 
-    self.metaLabel.frame = CGRectMake(pad, h - 30.0, w - pad * 2.0, 16.0);
+    CGFloat pillY = 96.0;
+    CGFloat pillH = 21.0;
+    CGFloat pillX = pad;
+    for (UILabel *pill in self.pillViews) {
+        CGSize need = [pill sizeThatFits:CGSizeMake(CGFLOAT_MAX, pillH)];
+        CGFloat pw = MAX(46.0, need.width + 22.0);
+        pill.frame = CGRectMake(pillX, pillY, pw, pillH);
+        pillX += pw + 7.0;
+    }
+
+    self.metaLabel.frame = CGRectMake(pad, h - 32.0, w - pad * 2.0, 16.0);
 }
 
 - (CGFloat)previewSide {
@@ -146,22 +169,32 @@ static void JBPostPrefsChanged(void) {
 }
 
 - (void)refresh {
-    NSInteger size = (NSInteger)[JBPrefs doubleKey:kJBBallSize default:46.0];
-    NSInteger alpha = (NSInteger)lround([JBPrefs doubleKey:kJBBallAlpha default:1.0] * 100.0);
-    NSInteger aspect = [JBPrefs intKey:kJBAspect default:0];
-    NSString *aspectName = @[@"跟随片源", @"横屏 16:9", @"竖屏 9:16", @"方形 1:1"][MAX(0, MIN(3, aspect))];
+    NSBundle *b = [NSBundle bundleForClass:[JBHeaderView class]];
+    NSString *ver = [[b infoDictionary] objectForKey:@"CFBundleShortVersionString"] ?: @"0.8.5";
+    self.verLabel.text = [NSString stringWithFormat:@" v%@ ", ver];
 
-    BOOL on = [JBPrefs boolKey:kJBEnabled default:YES] && [JBPrefs boolKey:kJBShowBall default:YES];
+    BOOL ballOn  = [JBPrefs boolKey:"JBShowBall" default:YES];
+    BOOL cleanOn = [JBPrefs boolKey:"JBHideBelow" default:YES];
+    BOOL ssOn    = [JBPrefs boolKey:"JBSSEnabled" default:YES];
 
-    self.verLabel.text = @" v0.6.2 ";
-    self.metaLabel.text = [NSString stringWithFormat:@"球径 %ldpt · 不透明度 %ld%% · %@%@",
-                           (long)size, (long)alpha, aspectName, on ? @"" : @" · 已关闭"];
+    NSArray *titles = @[@"悬浮球", @"纯视频", @"SS 增强"];
+    NSArray *states = @[@(ballOn), @(cleanOn), @(ssOn)];
+    for (NSInteger i = 0; i < self.pillViews.count; i++) {
+        UILabel *pill = self.pillViews[i];
+        BOOL on = [states[i] boolValue];
+        pill.text = [NSString stringWithFormat:@"%@ %@", titles[i], on ? @"开" : @"关"];
+        pill.backgroundColor = on ? [UIColor colorWithWhite:1.0 alpha:0.24]
+                                  : [UIColor colorWithWhite:1.0 alpha:0.10];
+        pill.textColor = [UIColor colorWithWhite:1.0 alpha:on ? 1.0 : 0.62];
+    }
 
+    self.metaLabel.text = @"作者 季伯腾 · 适配 iOS 15.0 – 17.3.1";
+
+    BOOL on = [JBPrefs boolKey:kJBEnabled default:YES] && ballOn;
     NSString *ballText = [JBPrefs stringKey:kJBBallText default:@"红果"];
     self.ballText.text = ballText.length > 3 ? [ballText substringToIndex:3] : ballText;
 
     NSInteger theme = [JBPrefs intKey:kJBTheme default:0];
-
     if (on) {
         if (theme == 1) {
             self.ballGrad.colors = @[(id)[UIColor colorWithWhite:0.13 alpha:1.0].CGColor,
@@ -282,6 +315,7 @@ static void JBPostPrefsChanged(void) {
             NSLog(@"[JiboPiP] 设置变更 %@ = %@", key, value);
         }
         [JBPrefs invalidate];
+        [self.jbHeader refresh];
     } @catch (NSException *e) {
         NSLog(@"[JiboPiP] 设置写入异常：%@", e.reason);
     }
