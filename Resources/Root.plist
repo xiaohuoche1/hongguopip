@@ -2,18 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>title</key>
-	<string>红果小窗</string>
 	<key>items</key>
 	<array>
-
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>基础</string>
 			<key>footerText</key>
 			<string>悬浮球只在红果前台出现，点一下即刻开关小窗。若红果弹「访问被拒绝／操作过于频繁」，先打开安静模式，只保留手动点击。</string>
+			<key>label</key>
+			<string>基础</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -22,12 +19,12 @@
 			<true/>
 			<key>defaults</key>
 			<string>com.jiboteng.hongguopip</string>
+			<key>icon</key>
+			<string>ic_enable.png</string>
 			<key>key</key>
 			<string>JBEnabled</string>
 			<key>label</key>
 			<string>启用插件</string>
-			<key>icon</key>
-			<string>ic_enable.png</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -36,12 +33,12 @@
 			<true/>
 			<key>defaults</key>
 			<string>com.jiboteng.hongguopip</string>
+			<key>icon</key>
+			<string>ic_ball.png</string>
 			<key>key</key>
 			<string>JBShowBall</string>
 			<key>label</key>
 			<string>显示悬浮球</string>
-			<key>icon</key>
-			<string>ic_ball.png</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -50,39 +47,38 @@
 			<false/>
 			<key>defaults</key>
 			<string>com.jiboteng.hongguopip</string>
+			<key>icon</key>
+			<string>ic_sleep.png</string>
 			<key>key</key>
 			<string>JBQuietMode</string>
 			<key>label</key>
 			<string>安静模式（关掉全部自动化）</string>
-			<key>icon</key>
-			<string>ic_sleep.png</string>
 		</dict>
-
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>悬浮球</string>
 			<key>footerText</key>
 			<string>默认不吸附：球停在松手的任意位置，屏幕中间也可以。开启后才会自动贴左右边。</string>
+			<key>label</key>
+			<string>悬浮球</string>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSSliderCell</string>
 			<key>default</key>
-			<real>46</real>
+			<real>46.0</real>
 			<key>defaults</key>
 			<string>com.jiboteng.hongguopip</string>
+			<key>icon</key>
+			<string>ic_size.png</string>
 			<key>key</key>
 			<string>JBBallSize</string>
 			<key>label</key>
 			<string>球径</string>
-			<key>icon</key>
-			<string>ic_size.png</string>
 			<key>max</key>
-			<real>76</real>
+			<real>76.0</real>
 			<key>min</key>
-			<real>36</real>
+			<real>36.0</real>
 			<key>showValue</key>
 			<true/>
 		</dict>
@@ -93,12 +89,12 @@
 			<real>1.0</real>
 			<key>defaults</key>
 			<string>com.jiboteng.hongguopip</string>
+			<key>icon</key>
+			<string>ic_alpha.png</string>
 			<key>key</key>
 			<string>JBBallAlpha</string>
 			<key>label</key>
 			<string>不透明度</string>
-			<key>icon</key>
-			<string>ic_alpha.png</string>
 			<key>max</key>
 			<real>1.0</real>
 			<key>min</key>
@@ -115,12 +111,12 @@
 			<string>com.jiboteng.hongguopip</string>
 			<key>detail</key>
 			<string>PSListItemsController</string>
+			<key>icon</key>
+			<string>ic_theme.png</string>
 			<key>key</key>
 			<string>JBTheme</string>
 			<key>label</key>
 			<string>球体配色</string>
-			<key>icon</key>
-			<string>ic_theme.png</string>
 			<key>validTitles</key>
 			<array>
 				<string>红果红</string>
@@ -141,12 +137,12 @@
 			<false/>
 			<key>defaults</key>
 			<string>com.jiboteng.hongguopip</string>
+			<key>icon</key>
+			<string>ic_pip.png</string>
 			<key>key</key>
 			<string>JBSnapEdge</string>
 			<key>label</key>
 			<string>拖动后贴边吸附</string>
-			<key>icon</key>
-			<string>ic_pip.png</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -155,12 +151,12 @@
 			<false/>
 			<key>defaults</key>
 			<string>com.jiboteng.hongguopip</string>
+			<key>icon</key>
+			<string>ic_width.png</string>
 			<key>key</key>
 			<string>JBSnapEdge</string>
 			<key>label</key>
 			<string>拖动后贴边吸附</string>
-			<key>icon</key>
-			<string>ic_width.png</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -169,23 +165,22 @@
 			<string>红果</string>
 			<key>defaults</key>
 			<string>com.jiboteng.hongguopip</string>
+			<key>icon</key>
+			<string>ic_text.png</string>
 			<key>key</key>
 			<string>JBBallText</string>
 			<key>label</key>
 			<string>球上文字</string>
-			<key>icon</key>
-			<string>ic_text.png</string>
 			<key>placeholder</key>
 			<string>红果</string>
 		</dict>
-
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>手势与交互</string>
 			<key>footerText</key>
 			<string>单击开关小窗，双击切倍速，长按弹出快捷菜单（上下集、静音、倍速、定时关闭、归位）。</string>
+			<key>label</key>
+			<string>手势与交互</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -196,12 +191,12 @@
 			<string>com.jiboteng.hongguopip</string>
 			<key>detail</key>
 			<string>PSListItemsController</string>
+			<key>icon</key>
+			<string>ic_tap.png</string>
 			<key>key</key>
 			<string>JBTapAction</string>
 			<key>label</key>
 			<string>点击悬浮球</string>
-			<key>icon</key>
-			<string>ic_tap.png</string>
 			<key>validTitles</key>
 			<array>
 				<string>开 / 关切换</string>
@@ -224,12 +219,12 @@
 			<string>com.jiboteng.hongguopip</string>
 			<key>detail</key>
 			<string>PSListItemsController</string>
+			<key>icon</key>
+			<string>ic_gesture.png</string>
 			<key>key</key>
 			<string>JBDoubleTap</string>
 			<key>label</key>
 			<string>双击悬浮球</string>
-			<key>icon</key>
-			<string>ic_gesture.png</string>
 			<key>validTitles</key>
 			<array>
 				<string>循环倍速</string>
@@ -250,12 +245,12 @@
 			<true/>
 			<key>defaults</key>
 			<string>com.jiboteng.hongguopip</string>
+			<key>icon</key>
+			<string>ic_size.png</string>
 			<key>key</key>
 			<string>JBShowRing</string>
 			<key>label</key>
 			<string>外圈显示播放进度</string>
-			<key>icon</key>
-			<string>ic_size.png</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -264,37 +259,36 @@
 			<true/>
 			<key>defaults</key>
 			<string>com.jiboteng.hongguopip</string>
+			<key>icon</key>
+			<string>ic_idle.png</string>
 			<key>key</key>
 			<string>JBIdleFade</string>
 			<key>label</key>
 			<string>闲置 6 秒自动淡化</string>
-			<key>icon</key>
-			<string>ic_idle.png</string>
 		</dict>
-
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>小窗</string>
 			<key>footerText</key>
 			<string>「跟随片源」时由系统按视频本身比例开窗；选固定比例时按宽度占比下发初始尺寸。小窗出现后可双指捏合等比缩放。</string>
+			<key>label</key>
+			<string>小窗</string>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSLinkListCell</string>
 			<key>default</key>
-			<integer>0</integer>
+			<integer>1</integer>
 			<key>defaults</key>
 			<string>com.jiboteng.hongguopip</string>
 			<key>detail</key>
 			<string>PSListItemsController</string>
+			<key>icon</key>
+			<string>ic_pip.png</string>
 			<key>key</key>
 			<string>JBWindowMode</string>
 			<key>label</key>
 			<string>小窗方式</string>
-			<key>icon</key>
-			<string>ic_pip.png</string>
 			<key>validTitles</key>
 			<array>
 				<string>系统画中画</string>
@@ -315,12 +309,12 @@
 			<string>com.jiboteng.hongguopip</string>
 			<key>detail</key>
 			<string>PSListItemsController</string>
+			<key>icon</key>
+			<string>ic_pip.png</string>
 			<key>key</key>
 			<string>JBAspect</string>
 			<key>label</key>
 			<string>小窗比例</string>
-			<key>icon</key>
-			<string>ic_pip.png</string>
 			<key>validTitles</key>
 			<array>
 				<string>跟随片源</string>
@@ -343,12 +337,12 @@
 			<real>0.42</real>
 			<key>defaults</key>
 			<string>com.jiboteng.hongguopip</string>
+			<key>icon</key>
+			<string>ic_width.png</string>
 			<key>key</key>
 			<string>JBWindowScale</string>
 			<key>label</key>
 			<string>小窗宽度占屏比例</string>
-			<key>icon</key>
-			<string>ic_width.png</string>
 			<key>max</key>
 			<real>0.75</real>
 			<key>min</key>
@@ -363,21 +357,20 @@
 			<false/>
 			<key>defaults</key>
 			<string>com.jiboteng.hongguopip</string>
+			<key>icon</key>
+			<string>ic_sleep.png</string>
 			<key>key</key>
 			<string>JBAutoOnBackground</string>
 			<key>label</key>
 			<string>退到后台自动开小窗</string>
-			<key>icon</key>
-			<string>ic_sleep.png</string>
 		</dict>
-
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>播放增强</string>
 			<key>footerText</key>
 			<string>短剧一路刷下来，片头片尾和倍速最烦人；这几项设置一次、长期生效，每集片头片尾只跳一次，手动拖回去不会被拉走。</string>
+			<key>label</key>
+			<string>播放增强</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -386,12 +379,12 @@
 			<true/>
 			<key>defaults</key>
 			<string>com.jiboteng.hongguopip</string>
+			<key>icon</key>
+			<string>ic_rate.png</string>
 			<key>key</key>
 			<string>JBRememberRate</string>
 			<key>label</key>
 			<string>记住倍速</string>
-			<key>icon</key>
-			<string>ic_rate.png</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -400,30 +393,30 @@
 			<true/>
 			<key>defaults</key>
 			<string>com.jiboteng.hongguopip</string>
+			<key>icon</key>
+			<string>ic_mute.png</string>
 			<key>key</key>
 			<string>JBRememberMute</string>
 			<key>label</key>
 			<string>记住静音状态</string>
-			<key>icon</key>
-			<string>ic_mute.png</string>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSSliderCell</string>
 			<key>default</key>
-			<real>0</real>
+			<real>0.0</real>
 			<key>defaults</key>
 			<string>com.jiboteng.hongguopip</string>
+			<key>icon</key>
+			<string>ic_intro.png</string>
 			<key>key</key>
 			<string>JBSkipIntro</string>
 			<key>label</key>
 			<string>自动跳片头（秒）</string>
-			<key>icon</key>
-			<string>ic_intro.png</string>
 			<key>max</key>
-			<real>30</real>
+			<real>30.0</real>
 			<key>min</key>
-			<real>0</real>
+			<real>0.0</real>
 			<key>showValue</key>
 			<true/>
 		</dict>
@@ -431,23 +424,22 @@
 			<key>cell</key>
 			<string>PSSliderCell</string>
 			<key>default</key>
-			<real>0</real>
+			<real>0.0</real>
 			<key>defaults</key>
 			<string>com.jiboteng.hongguopip</string>
+			<key>icon</key>
+			<string>ic_outro.png</string>
 			<key>key</key>
 			<string>JBSkipOutro</string>
 			<key>label</key>
 			<string>自动跳片尾（秒）</string>
-			<key>icon</key>
-			<string>ic_outro.png</string>
 			<key>max</key>
-			<real>90</real>
+			<real>90.0</real>
 			<key>min</key>
-			<real>0</real>
+			<real>0.0</real>
 			<key>showValue</key>
 			<true/>
 		</dict>
-
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
@@ -461,52 +453,52 @@
 			<true/>
 			<key>defaults</key>
 			<string>com.jiboteng.hongguopip</string>
+			<key>icon</key>
+			<string>ic_log.png</string>
 			<key>key</key>
 			<string>JBLogEnabled</string>
 			<key>label</key>
 			<string>写诊断日志</string>
-			<key>icon</key>
-			<string>ic_log.png</string>
 		</dict>
 		<dict>
 			<key>action</key>
 			<string>showGuide</string>
 			<key>cell</key>
 			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>查看使用说明</string>
 			<key>icon</key>
 			<string>ic_help.png</string>
+			<key>label</key>
+			<string>查看使用说明</string>
 		</dict>
 		<dict>
 			<key>action</key>
 			<string>resetDefaults:</string>
 			<key>cell</key>
 			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>恢复默认设置</string>
 			<key>icon</key>
 			<string>ic_theme.png</string>
+			<key>label</key>
+			<string>恢复默认设置</string>
 		</dict>
 		<dict>
 			<key>action</key>
 			<string>showSponsor</string>
 			<key>cell</key>
 			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>赞助支持（喝杯饮料）</string>
 			<key>icon</key>
 			<string>ic_theme.png</string>
+			<key>label</key>
+			<string>赞助支持（喝杯饮料）</string>
 		</dict>
 		<dict>
 			<key>action</key>
 			<string>joinQQGroup</string>
 			<key>cell</key>
 			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>加入 QQ 交流群</string>
 			<key>icon</key>
 			<string>ic_help.png</string>
+			<key>label</key>
+			<string>加入 QQ 交流群</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -515,5 +507,7 @@
 			<string>红果小窗 · 0.6.2 · 适配 iOS 15.0 – 17.3.1（rootless / roothide）\n作者：季伯腾</string>
 		</dict>
 	</array>
+	<key>title</key>
+	<string>红果小窗</string>
 </dict>
 </plist>

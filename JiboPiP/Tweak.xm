@@ -30,7 +30,7 @@ static void JBBallSetActive(BOOL active);
 static void JBTogglePip(void);
 static void JBBallFailFeedback(void);
 static void JBBallFlashText(NSString *text);
-static void JBToggleFloat(void);
+static BOOL JBToggleFloat(void);
 
 #pragma mark - 日志
 
@@ -238,6 +238,23 @@ static void JBRepositionPipWindow(NSString *why) {
     target.origin.y = MAX(sb.size.height * 0.10, MIN(sb.size.height - f.size.height - 60.0, target.origin.y));
     w.frame = target;
     JBLog(@"PiP 定位[%@]：%@ -> %@", why, NSStringFromCGRect(f), NSStringFromCGRect(w.frame));
+}
+
+
+/// 小窗方式：App 内的覆盖值优先（长按菜单切换用，永远读得到），其次设置项，默认自建
+static void JBSetWindowModeOverride(NSInteger mode) {
+    NSUserDefaults *d = [JBPrefs defaults];
+    [d setInteger:mode forKey:@"JBWinModeOverride"];
+    [d synchronize];
+    JBLog(@"小窗方式覆盖为 %ld（0=系统 1=自建）", (long)mode);
+}
+
+static NSInteger JBEffectiveWindowMode(void) {
+    NSUserDefaults *d = [JBPrefs defaults];
+    if ([d objectForKey:@"JBWinModeOverride"]) {
+        return [d integerForKey:@"JBWinModeOverride"];
+    }
+    return [JBPrefs intKey:kJBWindowMode default:1];
 }
 
 /// 悬浮球点击入口
@@ -983,11 +1000,11 @@ static void JBBallFlashText(NSString *text) {
         }];
     }];
 
-    NSInteger wm = [JBPrefs intKey:kJBWindowMode default:0];
+    NSInteger wm = JBEffectiveWindowMode();
     JBLog(@"点击悬浮球：小窗方式 = %ld（0=系统 1=自建）", (long)wm);
     if (wm == 1) {
-        JBToggleFloat();
-        return;
+        if (JBToggleFloat()) return;
+        JBLog(@"自建窗没打开，回退系统画中画");
     }
 
     JBTogglePip();
@@ -1063,8 +1080,33 @@ static void JBBallFlashText(NSString *text) {
     [ac addAction:[UIAlertAction actionWithTitle:(running ? @"关掉小窗" : @"开小窗")
                                            style:UIAlertActionStyleDefault
                                          handler:^(UIAlertAction *a) {
-        if (running) JBStopPip(); else JBStartPipRetry(3);
+        if (running) { JBStopPip(); return; }
+        if (JBEffectiveWindowMode() == 1) {
+            if (JBToggleFloat()) return;
+        }
+        JBStartPipRetry(3);
     }]];
+
+    NSInteger curMode = JBEffectiveWindowMode();
+    NSString *modeTitle = (curMode == 1) ? @"小窗方式：改为系统画中画" : @"小窗方式：改为自建悬浮窗";
+    [ac addAction:[UIAlertAction actionWithTitle:modeTitle
+                                           style:UIAlertActionStyleDefault
+                                         handler:^(UIAlertAction *a) {
+        NSInteger nv = (curMode == 1) ? 0 : 1;
+        JBSetWindowModeOverride(nv);
+        [[self ball] flashText:(nv == 1 ? @"自建窗" : @"系统画中画")];
+    }]];
+
+    if ([[JBPrefs defaults] objectForKey:@"JBWinModeOverride"]) {
+        [ac addAction:[UIAlertAction actionWithTitle:@"小窗方式：改回跟随设置"
+                                               style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *a) {
+            NSUserDefaults *d = [JBPrefs defaults];
+            [d removeObjectForKey:@"JBWinModeOverride"];
+            [d synchronize];
+            [[self ball] flashText:@"跟随设置"];
+        }]];
+    }
 
     [ac addAction:[UIAlertAction actionWithTitle:@"下一集"
                                            style:UIAlertActionStyleDefault
@@ -1530,7 +1572,7 @@ static void JBHideAppVideo(BOOL hide) {
 @property (nonatomic, assign) BOOL dragging;
 + (instancetype)shared;
 - (void)toggle;
-- (void)show;
+- (BOOL)show;
 - (void)hide;
 - (void)tick;
 @end
@@ -1742,18 +1784,20 @@ static __weak JBFloatController *gFloatCtrl = nil;
     [[self.handle viewWithTag:9911] setFrame:self.handle.bounds];
 }
 
-- (void)show {
+- (BOOL)show {
     [self buildIfNeeded];
 
     AVPlayerLayer *src = JBFindAppPlayerLayer();
     if (!src || !src.player) {
         JBBallFlashText(@"没找到画面");
         JBLog(@"自建小窗：没找到可用的 AVPlayerLayer");
-        return;
+        return NO;
     }
 
-    if (!self.win.superview && self.win.windowScene == nil) {
-        self.win.frame = [UIScreen mainScreen].bounds;
+    CGRect sb = [UIScreen mainScreen].bounds;
+    self.win.frame = sb;
+    if (self.win.rootViewController.view.frame.size.width < 1.0) {
+        self.win.rootViewController.view.frame = sb;
     }
     self.video.player = src.player;
     self.win.hidden = NO;
@@ -1766,7 +1810,9 @@ static __weak JBFloatController *gFloatCtrl = nil;
         self.timer = [NSTimer scheduledTimerWithTimeInterval:0.5 target:self selector:@selector(tick) userInfo:nil repeats:YES];
     }
     [self tick];
-    JBLog(@"自建小窗：已打开 %@", NSStringFromCGRect(self.panel.frame));
+    JBLog(@"自建小窗：已打开 panel=%@ window=%@ hidden=%d", NSStringFromCGRect(self.panel.frame),
+          NSStringFromCGRect(self.win.frame), (int)self.win.hidden);
+    return YES;
 }
 
 - (void)hide {
@@ -1879,11 +1925,19 @@ static __weak JBFloatController *gFloatCtrl = nil;
 
 @end
 
-static void JBToggleFloat(void) {
+static BOOL JBToggleFloat(void) {
     JBFloatController *c = [JBFloatController shared];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [c toggle];
-    });
+    __block BOOL ok = YES;
+    if ([NSThread isMainThread]) {
+        if (c.visible) { [c hide]; ok = YES; }
+        else { ok = [c show]; }
+    } else {
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            if (c.visible) { [c hide]; ok = YES; }
+            else { ok = [c show]; }
+        });
+    }
+    return ok;
 }
 
 #pragma mark - Hook：画中画状态
