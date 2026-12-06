@@ -1,6 +1,6 @@
 Package: com.jiboteng.hongguopip
 Name: 红果小窗
-Version: 0.6.1-test
+Version: 0.6.2-test
 Architecture: iphoneos-arm64
 Description: 红果短剧小窗增强：前台常驻「红果」悬浮球，点一下即刻开关系统画中画小窗；悬浮球可拖动贴边、大小与透明度可调；小窗比例可固定为横屏 16:9 / 竖屏 9:16 / 方形 1:1 或跟随片源，窗口宽度占比可调。设置页提供开关、比例、诊断日志与恢复默认。测试版，附诊断日志用于定位异常。适配 iOS 15.0 – 17.3.1，rootless / roothide 双引擎。
 Maintainer: 季伯腾

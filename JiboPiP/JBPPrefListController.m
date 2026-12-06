@@ -1,7 +1,15 @@
 #import "JBPPrefListController.h"
 #import "JBPrefs.h"
+
+/// 发通知只用 CoreFoundation，避免额外动态库依赖导致设置进程加载 bundle 失败
+static void JBPostPrefsChanged(void) {
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         (__bridge CFStringRef)[NSString stringWithUTF8String:kJBPrefsChanged],
+                                         NULL, NULL, true);
+}
+
+#import "JBPrefs.h"
 #import <QuartzCore/QuartzCore.h>
-#import <notify.h>
 
 #pragma mark - 顶部卡片
 
@@ -144,7 +152,7 @@
 
     BOOL on = [JBPrefs boolKey:kJBEnabled default:YES] && [JBPrefs boolKey:kJBShowBall default:YES];
 
-    self.verLabel.text = @" v0.6.1 ";
+    self.verLabel.text = @" v0.6.2 ";
     self.metaLabel.text = [NSString stringWithFormat:@"球径 %ldpt · 不透明度 %ld%% · %@%@",
                            (long)size, (long)alpha, aspectName, on ? @"" : @" · 已关闭"];
 
@@ -274,7 +282,7 @@
             CFPreferencesSetValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)value,
                                   domain, kCFPreferencesAnyUser, kCFPreferencesAnyHost);
             CFPreferencesAppSynchronize(domain);
-            notify_post(kJBPrefsChanged);
+            JBPostPrefsChanged();
         }
         [JBPrefs invalidate];
         [self.jbHeader refresh];
@@ -305,7 +313,7 @@
     } @catch (NSException *e) {
         (void)e;
     }
-    notify_post(kJBPrefsChanged);
+    JBPostPrefsChanged();
     [JBPrefs invalidate];
 
     [self reloadSpecifiers];
