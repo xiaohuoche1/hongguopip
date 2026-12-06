@@ -10,6 +10,10 @@
 #include <string.h>
 
 static __weak AVPlayer *gPlayer;
+static CALayer *JBBallFindPlayerLayerSafe(CALayer *l, int d);
+static NSInteger gTickCount;
+static NSInteger gQuietHits;
+static BOOL gFQVFound;
 static CFTimeInterval gRateDeadline;
 static NSMapTable<UIView *, NSNumber *> *gDmAlpha;
 static NSString *gLastItemKey;
@@ -146,7 +150,11 @@ static void JBSweepQuietIn(UIView *v, NSMapTable *tbl, BOOL hide, int depth) {
     if (JBFQVClassNameMatches(v)) {
         if (hide) {
             if (![tbl objectForKey:v]) [tbl setObject:@(v.alpha) forKey:v];
-            if (v.alpha != 0.0) v.alpha = 0.0;
+            if (v.alpha != 0.0) {
+                v.alpha = 0.0;
+                gQuietHits++;
+                JBLogPP(@"[QS] 隐藏 %@", NSStringFromClass([v class]));
+            }
         } else {
             NSNumber *a = [tbl objectForKey:v];
             if (a) { v.alpha = a.doubleValue; [tbl removeObjectForKey:v]; }
@@ -159,8 +167,7 @@ static void JBSweepQuietIn(UIView *v, NSMapTable *tbl, BOOL hide, int depth) {
 #pragma mark - FQVPlayer 方法自省（一次性，供下一版对接）
 
 static void JBIntrospectFQVPlayer(void) {
-    static BOOL done = NO;
-    if (done) return;
+    if (gFQVFound) return;
     UIView *target = nil;
     for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
         if (![sc isKindOfClass:[UIWindowScene class]]) continue;
@@ -179,7 +186,7 @@ static void JBIntrospectFQVPlayer(void) {
         if (target) break;
     }
     if (!target) return;
-    done = YES;
+    gFQVFound = YES;
 
     JBLogPP(@"[FQV] 找到 FQVPlayer %p，类链：%@", target, JBChainOfPP(target));
     NSArray *kw = @[@"pip", @"picture", @"rate", @"speed", @"quality", @"definition", @"clear", @"danmu", @"float", @"small"];
@@ -207,9 +214,36 @@ static void JBIntrospectFQVPlayer(void) {
         }
     }
     free(ivs);
+
+    // 全部 ivar（前 40 个）与子视图，方便定位真正的播放器对象
+    unsigned int ic2 = 0;
+    Ivar *ivs2 = class_copyIvarList([target class], &ic2);
+    JBLogPP(@"[FQV] ivar 总数 %u", ic2);
+    for (unsigned int i = 0; i < ic2 && i < 40; i++) {
+        const char *n = ivar_getName(ivs2[i]);
+        JBLogPP(@"[FQV] ivar[%u] %s : %s", i, n ? n : "?", ivar_getTypeEncoding(ivs2[i]) ?: "?");
+    }
+    free(ivs2);
+    JBLogPP(@"[FQV] 子视图层级：%@", JBChainOfPP(target));
+    for (UIView *sub in target.subviews) {
+        JBLogPP(@"[FQV]   sub %@ f=%@ layer=%@", NSStringFromClass([sub class]),
+                NSStringFromCGRect(sub.frame), NSStringFromClass([sub.layer class]));
+    }
+    CALayer *pl = JBBallFindPlayerLayerSafe(target.layer, 0);
+    JBLogPP(@"[FQV] 播放层查找：%@", pl ? NSStringFromClass([pl class]) : @"无");
 }
 
 // 弹幕层隐藏
+static CALayer *JBBallFindPlayerLayerSafe(CALayer *l, int d) {
+    if (!l || d > 30) return nil;
+    if ([l isKindOfClass:[AVPlayerLayer class]] || [l isKindOfClass:[AVSampleBufferDisplayLayer class]]) return l;
+    for (CALayer *s in l.sublayers) {
+        CALayer *r = JBBallFindPlayerLayerSafe(s, d + 1);
+        if (r) return r;
+    }
+    return nil;
+}
+
 static BOOL JBIsDanmakuView(UIView *v) {
     NSString *cn = NSStringFromClass([v class]);
     if (cn.length == 0) return NO;
@@ -241,6 +275,12 @@ static void JBRestoreDanmaku(void) {
 }
 
 static void JBTickPP(void) {
+    gTickCount++;
+    if (gTickCount % 10 == 0) {
+        JBLogPP(@"[HB] tick=%ld 清屏命中=%ld FQVPlayer=%d 播放器=%d", (long)gTickCount,
+                (long)gQuietHits, gFQVFound ? 1 : 0, gPlayer ? 1 : 0);
+        gQuietHits = 0;
+    }
     [JBPrefs invalidate];
 
     if (![JBPrefs boolKey:"JBDanmakuOff" default:YES]) {
