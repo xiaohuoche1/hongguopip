@@ -1503,7 +1503,7 @@ static NSString *JBFindDramaTitle(void) {
 }
 
 static AVPlayerLayer *JBFindPlayerLayerInLayer(CALayer *l, NSInteger depth) {
-    if (!l || depth > 16) return nil;
+    if (!l || depth > 40) return nil;
     if ([l isKindOfClass:[AVPlayerLayer class]]) {
         AVPlayerLayer *pl = (AVPlayerLayer *)l;
         if (pl.player) return pl;
@@ -1672,7 +1672,7 @@ static __weak JBFloatController *gFloatCtrl = nil;
 
     // 顶部：剧名 + 集数
     UIView *top = [[UIView alloc] initWithFrame:CGRectZero];
-    top.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.42];
+    top.backgroundColor = [UIColor clearColor];          // 顶部栏全透明
     [panel addSubview:top];
     self.topBar = top;
 
@@ -1680,6 +1680,10 @@ static __weak JBFloatController *gFloatCtrl = nil;
     self.titleLabel.textColor = [UIColor whiteColor];
     self.titleLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold];
     self.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    self.titleLabel.layer.shadowColor = [UIColor blackColor].CGColor;
+    self.titleLabel.layer.shadowOpacity = 0.85;
+    self.titleLabel.layer.shadowRadius = 2.0;
+    self.titleLabel.layer.shadowOffset = CGSizeMake(0, 1);
     [top addSubview:self.titleLabel];
 
     UILabel *badge = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -1693,6 +1697,20 @@ static __weak JBFloatController *gFloatCtrl = nil;
     badge.tag = 9922;
     [top addSubview:badge];
 
+    for (NSInteger i = 0; i < 2; i++) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        NSString *sym = (i == 0) ? @"⏮" : @"⏭";
+        [b setTitle:sym forState:UIControlStateNormal];
+        [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightBold];
+        b.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.22];
+        b.layer.cornerRadius = 10.0;
+        b.tag = 9930 + i;
+        [b addTarget:self action:(i == 0 ? @selector(prevTapped) : @selector(nextTapped))
+   forControlEvents:UIControlEventTouchUpInside];
+        [top addSubview:b];
+    }
+
     self.epLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     self.epLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.82];
     self.epLabel.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightMedium];
@@ -1700,7 +1718,7 @@ static __weak JBFloatController *gFloatCtrl = nil;
 
     // 底部：进度条 + 时间
     UIView *bottom = [[UIView alloc] initWithFrame:CGRectZero];
-    bottom.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.42];
+    bottom.backgroundColor = [UIColor clearColor];       // 底部栏全透明
     [panel addSubview:bottom];
     self.bottomBar = bottom;
 
@@ -1768,10 +1786,15 @@ static __weak JBFloatController *gFloatCtrl = nil;
     self.bottomBar.frame = CGRectMake(0, b.size.height - botH, b.size.width, botH);
 
     CGFloat pad = 8.0;
-    CGFloat titleW = MAX(40.0, b.size.width - pad * 2 - 30.0);
+    CGFloat titleW = MAX(40.0, b.size.width - pad * 2 - 56.0);
+    UIButton *prevB = (UIButton *)[self.topBar viewWithTag:9930];
+    UIButton *nextB = (UIButton *)[self.topBar viewWithTag:9931];
+    CGFloat btn = 20.0;
+    nextB.frame = CGRectMake(b.size.width - pad - btn, 5.0, btn, btn);
+    prevB.frame = CGRectMake(b.size.width - pad - btn * 2.0 - 4.0, 5.0, btn, btn);
+
     UILabel *badge = (UILabel *)[self.topBar viewWithTag:9922];
-    CGFloat badgeW = 26.0;
-    badge.frame = CGRectMake(b.size.width - pad - badgeW - 26.0, 8.0, badgeW, 13.0);
+    badge.hidden = YES;                                   // 角标收起来，不挡画面
     self.titleLabel.frame = CGRectMake(pad, 3.0, titleW, 15.0);
     self.epLabel.frame = CGRectMake(pad, 16.5, titleW, 12.0);
 
@@ -1788,18 +1811,20 @@ static __weak JBFloatController *gFloatCtrl = nil;
     [self buildIfNeeded];
 
     AVPlayerLayer *src = JBFindAppPlayerLayer();
-    if (!src || !src.player) {
+    AVPlayer *player = src.player ?: JBFindPlayer();
+    if (!player) {
         JBBallFlashText(@"没找到画面");
-        JBLog(@"自建小窗：没找到可用的 AVPlayerLayer");
+        JBLog(@"自建小窗：既没找到 AVPlayerLayer 也没找到 AVPlayer");
         return NO;
     }
+    JBLog(@"自建小窗：player = %p（来源 %@）", player, src.player ? @"AVPlayerLayer" : @"JBFindPlayer");
 
     CGRect sb = [UIScreen mainScreen].bounds;
     self.win.frame = sb;
     if (self.win.rootViewController.view.frame.size.width < 1.0) {
         self.win.rootViewController.view.frame = sb;
     }
-    self.video.player = src.player;
+    self.video.player = player;
     self.win.hidden = NO;
     [self.win makeKeyAndVisible];
     self.visible = YES;
@@ -1829,6 +1854,16 @@ static __weak JBFloatController *gFloatCtrl = nil;
 
 - (void)closeTapped {
     [self hide];
+}
+
+- (void)prevTapped {
+    BOOL ok = JBJumpEpisode(-1);
+    JBBallFlashText(ok ? @"上一集" : @"没找到");
+}
+
+- (void)nextTapped {
+    BOOL ok = JBJumpEpisode(1);
+    JBBallFlashText(ok ? @"下一集" : @"没找到");
 }
 
 - (void)sliderDown { self.dragging = YES; }
@@ -1888,7 +1923,8 @@ static __weak JBFloatController *gFloatCtrl = nil;
     AVPlayer *p = self.video.player;
     if (!p) {
         AVPlayerLayer *src = JBFindAppPlayerLayer();
-        if (src.player) self.video.player = src.player;
+        AVPlayer *np = src.player ?: JBFindPlayer();
+        if (np) self.video.player = np;
         return;
     }
 
