@@ -2,7 +2,7 @@
 
 红果短剧（`com.phoenix.video`）小窗增强插件：前台常驻「红果」悬浮球，点一下立刻开关系统画中画小窗。
 
-- 版本：0.2.0-test
+- 版本：0.2.1-test
 - 适配：iOS 15.0 – 17.3.1，rootless / roothide 双引擎
 - 作者：季伯腾
 
@@ -31,8 +31,8 @@
 走 GitHub Actions（macOS + Xcode 工具链），`.github/workflows/build.yml` 会出两个包：
 
 ```
-红果小窗-0.2.0-test-无根.deb
-红果小窗-0.2.0-test-隐根.deb
+红果小窗-0.2.1-test-无根.deb
+红果小窗-0.2.1-test-隐根.deb
 ```
 
 本地命令行（仅 macOS）：
