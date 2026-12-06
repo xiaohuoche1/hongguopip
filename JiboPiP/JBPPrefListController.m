@@ -1,5 +1,175 @@
 #import "JBPPrefListController.h"
 #import "JBPrefs.h"
+#import <QuartzCore/QuartzCore.h>
+
+#pragma mark - 顶部卡片
+
+/// 设置页顶部卡片：图标 + 名称 + 版本 + 悬浮球实时预览
+@interface JBHeaderView : UIView
+@property (nonatomic, strong) CAGradientLayer *grad;
+@property (nonatomic, strong) UIImageView *iconView;
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UILabel *subLabel;
+@property (nonatomic, strong) UILabel *verLabel;
+@property (nonatomic, strong) UIView *ballView;
+@property (nonatomic, strong) CAGradientLayer *ballGrad;
+@property (nonatomic, strong) UILabel *ballText;
+@property (nonatomic, strong) UILabel *metaLabel;
+- (void)refresh;
+@end
+
+@implementation JBHeaderView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.backgroundColor = [UIColor clearColor];
+
+        _grad = [CAGradientLayer layer];
+        _grad.startPoint = CGPointMake(0.0, 0.0);
+        _grad.endPoint = CGPointMake(1.0, 1.0);
+        _grad.colors = @[(id)[UIColor colorWithRed:1.00 green:0.18 blue:0.18 alpha:1.0].CGColor,
+                         (id)[UIColor colorWithRed:1.00 green:0.45 blue:0.22 alpha:1.0].CGColor];
+        _grad.cornerRadius = 22.0;
+        [self.layer insertSublayer:_grad atIndex:0];
+
+        self.layer.shadowColor = [UIColor blackColor].CGColor;
+        self.layer.shadowOpacity = 0.16;
+        self.layer.shadowRadius = 12.0;
+        self.layer.shadowOffset = CGSizeMake(0, 5);
+
+        _iconView = [[UIImageView alloc] initWithFrame:CGRectZero];
+        _iconView.contentMode = UIViewContentModeScaleAspectFit;
+        _iconView.layer.cornerRadius = 14.0;
+        _iconView.clipsToBounds = YES;
+        NSBundle *b = [NSBundle bundleForClass:[JBHeaderView class]];
+        UIImage *icon = [UIImage imageNamed:@"Icon@3x.png" inBundle:b compatibleWithTraitCollection:nil];
+        if (!icon) icon = [UIImage imageNamed:@"Icon@2x.png" inBundle:b compatibleWithTraitCollection:nil];
+        if (!icon) icon = [UIImage imageNamed:@"Icon" inBundle:b compatibleWithTraitCollection:nil];
+        _iconView.image = icon;
+        [self addSubview:_iconView];
+
+        _titleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+        _titleLabel.text = @"红果小窗";
+        _titleLabel.textColor = [UIColor whiteColor];
+        _titleLabel.font = [UIFont systemFontOfSize:23.0 weight:UIFontWeightBold];
+        [self addSubview:_titleLabel];
+
+        _subLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+        _subLabel.text = @"悬浮球 · 一键画中画 · 尺寸可调";
+        _subLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.88];
+        _subLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium];
+        [self addSubview:_subLabel];
+
+        _verLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+        _verLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.95];
+        _verLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
+        _verLabel.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.20];
+        _verLabel.textAlignment = NSTextAlignmentCenter;
+        _verLabel.layer.cornerRadius = 9.0;
+        _verLabel.clipsToBounds = YES;
+        [self addSubview:_verLabel];
+
+        // 悬浮球实时预览
+        _ballView = [[UIView alloc] initWithFrame:CGRectZero];
+        _ballView.backgroundColor = [UIColor clearColor];
+        _ballView.layer.shadowColor = [UIColor blackColor].CGColor;
+        _ballView.layer.shadowOpacity = 0.30;
+        _ballView.layer.shadowRadius = 5.0;
+        _ballView.layer.shadowOffset = CGSizeMake(0, 2);
+
+        _ballGrad = [CAGradientLayer layer];
+        _ballGrad.startPoint = CGPointMake(0.0, 0.0);
+        _ballGrad.endPoint = CGPointMake(1.0, 1.0);
+        [_ballView.layer insertSublayer:_ballGrad atIndex:0];
+
+        _ballText = [[UILabel alloc] initWithFrame:CGRectZero];
+        _ballText.text = @"红果";
+        _ballText.textColor = [UIColor whiteColor];
+        _ballText.textAlignment = NSTextAlignmentCenter;
+        [_ballView addSubview:_ballText];
+        [self addSubview:_ballView];
+
+        _metaLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+        _metaLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.85];
+        _metaLabel.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
+        [self addSubview:_metaLabel];
+
+        [self refresh];
+    }
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat w = self.bounds.size.width;
+    CGFloat h = self.bounds.size.height;
+    self.grad.frame = CGRectMake(0, 0, w, h);
+
+    CGFloat pad = 18.0;
+    self.iconView.frame = CGRectMake(pad, pad - 2.0, 54.0, 54.0);
+
+    CGFloat textX = pad + 54.0 + 12.0;
+    CGFloat ballSide = [self previewSide];
+    CGFloat textW = MAX(60.0, w - textX - pad - ballSide - 14.0);
+
+    self.titleLabel.frame = CGRectMake(textX, pad - 4.0, textW, 28.0);
+    self.subLabel.frame = CGRectMake(textX, pad + 22.0, textW, 18.0);
+    self.verLabel.frame = CGRectMake(textX, pad + 44.0, 62.0, 18.0);
+
+    self.ballView.frame = CGRectMake(w - pad - ballSide, (h - ballSide) * 0.5 - 6.0, ballSide, ballSide);
+    self.ballView.layer.cornerRadius = ballSide * 0.5;
+    self.ballGrad.frame = self.ballView.bounds;
+    self.ballGrad.cornerRadius = ballSide * 0.5;
+    self.ballText.frame = self.ballView.bounds;
+    self.ballText.font = [UIFont systemFontOfSize:ballSide * 0.30 weight:UIFontWeightHeavy];
+
+    self.metaLabel.frame = CGRectMake(pad, h - 30.0, w - pad * 2.0, 16.0);
+}
+
+- (CGFloat)previewSide {
+    // 预览球按设置值等比缩放，最大 78pt，肉眼可辨大小变化
+    CGFloat s = [JBPrefs doubleKey:kJBBallSize default:46.0];
+    if (s < 30.0) s = 46.0;
+    CGFloat side = s * 1.15;   // 卡片里放大一点，便于对比
+    return MAX(46.0, MIN(78.0, side));
+}
+
+- (void)refresh {
+    NSInteger size = (NSInteger)[JBPrefs doubleKey:kJBBallSize default:46.0];
+    NSInteger alpha = (NSInteger)lround([JBPrefs doubleKey:kJBBallAlpha default:1.0] * 100.0);
+    NSInteger aspect = [JBPrefs intKey:kJBAspect default:0];
+    NSString *aspectName = @[@"跟随片源", @"横屏 16:9", @"竖屏 9:16", @"方形 1:1"][MAX(0, MIN(3, aspect))];
+
+    BOOL on = [JBPrefs boolKey:kJBEnabled default:YES] && [JBPrefs boolKey:kJBShowBall default:YES];
+
+    self.verLabel.text = @" v0.2.1 ";
+    self.metaLabel.text = [NSString stringWithFormat:@"球径 %ldpt · 不透明度 %ld%% · %@%@",
+                           (long)size, (long)alpha, aspectName, on ? @"" : @" · 已关闭"];
+
+    if (on) {
+        self.ballGrad.colors = @[(id)[UIColor colorWithRed:1.00 green:0.23 blue:0.19 alpha:1.0].CGColor,
+                                 (id)[UIColor colorWithRed:1.00 green:0.42 blue:0.27 alpha:1.0].CGColor];
+        self.ballView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.55].CGColor;
+        self.ballView.layer.borderWidth = 1.5;
+        self.ballView.alpha = [JBPrefs doubleKey:kJBBallAlpha default:1.0];
+    } else {
+        self.ballGrad.colors = @[(id)[UIColor colorWithWhite:0.55 alpha:1.0].CGColor,
+                                 (id)[UIColor colorWithWhite:0.72 alpha:1.0].CGColor];
+        self.ballView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.30].CGColor;
+        self.ballView.layer.borderWidth = 1.0;
+        self.ballView.alpha = 0.75;
+    }
+    [self setNeedsLayout];
+}
+
+@end
+
+#pragma mark - 设置控制器
+
+@interface JBPPrefListController ()
+@property (nonatomic, strong) JBHeaderView *jbHeader;
+@end
 
 @implementation JBPPrefListController
 
@@ -10,9 +180,51 @@
     return _specifiers;
 }
 
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.tableView.separatorColor = [UIColor colorWithWhite:0.85 alpha:1.0];
+    [[self tableView] setSectionIndexBackgroundColor:[UIColor clearColor]];
+    [self installHeader];
+}
+
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self reloadSpecifiers];
+    [self installHeader];
+    [self.jbHeader refresh];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    [self layoutHeader];
+}
+
+- (void)installHeader {
+    if (self.jbHeader) return;
+    CGFloat w = self.tableView.bounds.size.width;
+    if (w < 1.0) w = 375.0;
+    JBHeaderView *h = [[JBHeaderView alloc] initWithFrame:CGRectMake(0, 0, w, 172.0)];
+    self.jbHeader = h;
+    self.tableView.tableHeaderView = h;
+}
+
+- (void)layoutHeader {
+    JBHeaderView *h = self.jbHeader;
+    if (!h) return;
+    CGFloat w = self.tableView.bounds.size.width;
+    if (w < 1.0) return;
+    CGRect f = h.frame;
+    if (fabs(f.size.width - w) < 0.5) return;
+    f.size.width = w;
+    h.frame = f;
+    self.tableView.tableHeaderView = h;   // 宽度变化后重新挂载才会重排
+    [h refresh];
+}
+
+/// 任意开关 / 滑杆变化后，顶部卡片跟着刷新，形成实时预览
+- (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
+    [super setPreferenceValue:value specifier:specifier];
+    [self.jbHeader refresh];
 }
 
 - (void)resetDefaults:(PSSpecifier *)spec {
@@ -23,6 +235,7 @@
     }
     [defs synchronize];
     [self reloadSpecifiers];
+    [self.jbHeader refresh];
 
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"已恢复默认"
                                                                 message:@"设置已重置，重新打开红果生效。"
@@ -36,7 +249,7 @@
                      "2. 点一下小球 = 立刻开小窗；再点一下 = 收回全屏。\n"
                      "3. 小球可以拖动，松手自动贴边，位置会记住。\n"
                      "4. 小窗开出来以后，双指捏合可以直接缩放窗口大小（系统自带）。\n"
-                     "5. 小窗比例想固定成横条，在「小窗比例」里选 16:9。\n\n"
+                     @"5. 小窗比例想固定成横条，在「小窗比例」里选 16:9。\n\n"
                      "日志位置：红果沙盒 Documents/JiboPiP.log，反馈问题时连同机型与系统版本一起发出。";
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"使用说明"
                                                                 message:msg

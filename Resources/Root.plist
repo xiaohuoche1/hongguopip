@@ -7,14 +7,11 @@
 	<key>items</key>
 	<array>
 
-		<!-- 一、基础 -->
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>基础</string>
 			<key>footerText</key>
-			<string>悬浮球只在红果前台出现，点一下即可开关系统画中画小窗。</string>
+			<string>悬浮球只在红果前台出现，点一下即刻开关系统画中画小窗。</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -40,6 +37,15 @@
 			<key>label</key>
 			<string>显示悬浮球</string>
 		</dict>
+
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>悬浮球外观</string>
+			<key>footerText</key>
+			<string>改动后上方卡片里的预览会同步变化。</string>
+		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSSliderCell</string>
@@ -50,7 +56,7 @@
 			<key>key</key>
 			<string>JBBallSize</string>
 			<key>label</key>
-			<string>悬浮球大小</string>
+			<string>球径</string>
 			<key>max</key>
 			<real>76</real>
 			<key>min</key>
@@ -68,7 +74,7 @@
 			<key>key</key>
 			<string>JBBallAlpha</string>
 			<key>label</key>
-			<string>悬浮球不透明度</string>
+			<string>不透明度</string>
 			<key>max</key>
 			<real>1.0</real>
 			<key>min</key>
@@ -77,12 +83,11 @@
 			<true/>
 		</dict>
 
-		<!-- 二、小窗 -->
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
-			<string>小窗</string>
+			<string>小窗行为</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -160,15 +165,14 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>小窗比例选「跟随片源」时由系统按视频本身比例开窗；选固定比例时按上面的占比下发初始尺寸。小窗出现后仍可用双指捏合自由缩放。</string>
+			<string>「跟随片源」时由系统按视频本身比例开窗，宽度占比不生效；选固定比例时按上面的占比下发初始尺寸。小窗出现后仍可用双指捏合自由缩放。</string>
 		</dict>
 
-		<!-- 三、诊断 -->
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
-			<string>诊断</string>
+			<string>诊断与支持</string>
 		</dict>
 		<dict>
 			<key>cell</key>
