@@ -8,6 +8,7 @@
 #import <math.h>
 #import "JBPrefs.h"
 
+static dispatch_source_t gUITimer;
 static NSMapTable<UIView *, NSNumber *> *gOrigAlpha;
 
 static NSString *JBLogPathUI(void) {
@@ -173,10 +174,10 @@ static void JBTick(void) {
     gOrigAlpha = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsWeakMemory
                                        valueOptions:NSPointerFunctionsStrongMemory];
     dispatch_queue_t q = dispatch_get_main_queue();
-    dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
-    dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
+    gUITimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+    dispatch_source_set_timer(gUITimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
                               (uint64_t)(0.8 * NSEC_PER_SEC), (uint64_t)(0.2 * NSEC_PER_SEC));
-    dispatch_source_set_event_handler(t, ^{ JBTick(); });
-    dispatch_resume(t);
+    dispatch_source_set_event_handler(gUITimer, ^{ JBTick(); });
+    dispatch_resume(gUITimer);
     JBLogUI(@"=== 纯视频模块已加载 ===");
 }

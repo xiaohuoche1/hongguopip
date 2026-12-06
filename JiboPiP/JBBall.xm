@@ -9,6 +9,7 @@
 #import <math.h>
 #import "JBPrefs.h"
 
+static dispatch_source_t gBallTimer;
 static NSHashTable *gPipTable;
 
 static NSString *JBLogPathBall(void) {
@@ -508,13 +509,13 @@ static void JBBallSync(void) {
 %ctor {
     if (!JBBallIsHongguo()) return;
     dispatch_queue_t q = dispatch_get_main_queue();
-    dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
-    dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+    gBallTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+    dispatch_source_set_timer(gBallTimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
                               (uint64_t)(1.0 * NSEC_PER_SEC), (uint64_t)(0.3 * NSEC_PER_SEC));
-    dispatch_source_set_event_handler(t, ^{
+    dispatch_source_set_event_handler(gBallTimer, ^{
         JBBallSync();
     });
-    dispatch_resume(t);
+    dispatch_resume(gBallTimer);
     [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification
                                                       object:nil queue:[NSOperationQueue mainQueue]
                                                   usingBlock:^(NSNotification *n) {

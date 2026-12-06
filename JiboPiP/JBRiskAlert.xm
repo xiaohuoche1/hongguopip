@@ -4,6 +4,7 @@
 #import <UIKit/UIKit.h>
 #import "JBPrefs.h"
 
+static dispatch_source_t gRiskTimer;
 static NSArray<NSString *> *JBRiskKeywords(void) {
     static NSArray *k;
     static dispatch_once_t once;
@@ -103,9 +104,9 @@ static void JBRiskSweep(void) {
 
 %ctor {
     dispatch_queue_t q = dispatch_get_main_queue();
-    dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
-    dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
+    gRiskTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+    dispatch_source_set_timer(gRiskTimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                               (uint64_t)(1.2 * NSEC_PER_SEC), (uint64_t)(0.3 * NSEC_PER_SEC));
-    dispatch_source_set_event_handler(t, ^{ JBRiskSweep(); });
-    dispatch_resume(t);
+    dispatch_source_set_event_handler(gRiskTimer, ^{ JBRiskSweep(); });
+    dispatch_resume(gRiskTimer);
 }

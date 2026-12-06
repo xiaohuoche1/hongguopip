@@ -9,6 +9,7 @@
 #import <objc/runtime.h>
 #include <string.h>
 
+static dispatch_source_t gPPTimer;
 static __weak AVPlayer *gPlayer;
 static CALayer *JBBallFindPlayerLayerSafe(CALayer *l, int d);
 static NSInteger gTickCount;
@@ -435,10 +436,10 @@ static void JBDumpViewTree(NSString *why) {
     gDmAlpha = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsWeakMemory
                                      valueOptions:NSPointerFunctionsStrongMemory];
     dispatch_queue_t q = dispatch_get_main_queue();
-    dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
-    dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
+    gPPTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+    dispatch_source_set_timer(gPPTimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
                               (uint64_t)(1.0 * NSEC_PER_SEC), (uint64_t)(0.3 * NSEC_PER_SEC));
-    dispatch_source_set_event_handler(t, ^{ JBTickPP(); });
+    dispatch_source_set_event_handler(gPPTimer, ^{ JBTickPP(); });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         JBDumpDefaults();
         JBDumpClasses();
@@ -447,6 +448,6 @@ static void JBDumpViewTree(NSString *why) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(35.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         JBDumpViewTree(@"启动 35s");
     });
-    dispatch_resume(t);
+    dispatch_resume(gPPTimer);
     JBLogPP(@"=== 播放偏好模块已加载（倍速/清晰度/弹幕） ===");
 }
