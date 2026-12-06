@@ -1,0 +1,174 @@
+// 进入红果后自动套用：默认倍速 / 清晰度上限 / 关弹幕
+// 键：JBDefaultRate(×100，0=不设) JBDefaultQuality(0=不设) JBDanmakuOff
+
+#import <UIKit/UIKit.h>
+#import <AVFoundation/AVFoundation.h>
+#import <QuartzCore/QuartzCore.h>
+#import <math.h>
+#import "JBPrefs.h"
+
+static __weak AVPlayer *gPlayer;
+static CFTimeInterval gRateDeadline;
+static NSMapTable<UIView *, NSNumber *> *gDmAlpha;
+static NSString *gLastItemKey;
+
+static NSString *JBLogPathPP(void) {
+    static NSString *p;
+    if (p) return p;
+    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    p = docs ? [docs stringByAppendingPathComponent:@"JiboPiP.log"] : @"/tmp/JiboPiP.log";
+    return p;
+}
+
+static void JBLogPP(NSString *fmt, ...) {
+    va_list ap; va_start(ap, fmt);
+    NSString *m = [[NSString alloc] initWithFormat:fmt arguments:ap];
+    va_end(ap);
+    NSLog(@"[JiboPiP] %@", m);
+    @autoreleasepool {
+        NSString *p = JBLogPathPP();
+        NSString *line = [m stringByAppendingString:@"\n"];
+        NSData *d = [line dataUsingEncoding:NSUTF8StringEncoding];
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSDictionary *a = [fm attributesOfItemAtPath:p error:NULL];
+        if (a && [a fileSize] > 200 * 1024) { [d writeToFile:p atomically:YES]; return; }
+        if (![fm fileExistsAtPath:p]) { [d writeToFile:p atomically:YES]; return; }
+        NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:p];
+        @try { [fh seekToEndOfFile]; [fh writeData:d]; } @catch (NSException *e) { (void)e; } @finally { [fh closeFile]; }
+    }
+}
+
+static double JBWantedRate(void) {
+    NSInteger v = [JBPrefs intKey:"JBDefaultRate" default:0];
+    if (v <= 0) return 0.0;
+    double r = (double)v / 100.0;
+    if (r < 0.5 || r > 3.0) return 0.0;
+    return r;
+}
+
+static void JBApplyQuality(AVPlayerItem *item) {
+    if (!item) return;
+    NSInteger q = [JBPrefs intKey:"JBDefaultQuality" default:0];
+    if (q <= 0) return;
+    double bitrate = 0;
+    switch (q) {
+        case 360:  bitrate = 600000;  break;
+        case 480:  bitrate = 1200000; break;
+        case 540:  bitrate = 1800000; break;
+        case 720:  bitrate = 2800000; break;
+        case 1080: bitrate = 5500000; break;
+        default:   bitrate = 0;       break;
+    }
+    if (bitrate <= 0) return;
+    @try {
+        item.preferredPeakBitRate = bitrate;
+        if (@available(iOS 11.0, *)) {
+            item.preferredMaximumResolution = CGSizeMake(q, q * 2);
+        }
+    } @catch (NSException *e) { (void)e; }
+}
+
+static void JBApplyRate(AVPlayer *p) {
+    if (!p) return;
+    double want = JBWantedRate();
+    if (want <= 0.0) return;
+    if (p.timeControlStatus != AVPlayerTimeControlStatusPlaying) return;
+    if (fabs(p.rate - want) < 0.01) return;
+    @try { p.rate = (float)want; } @catch (NSException *e) { (void)e; }
+}
+
+static void JBTouchPlayer(AVPlayer *p) {
+    if (!p) return;
+    gPlayer = p;
+    gRateDeadline = CACurrentMediaTime() + 10.0;
+    AVPlayerItem *item = p.currentItem;
+    NSString *k = [NSString stringWithFormat:@"%p", item];
+    if (item && ![k isEqualToString:gLastItemKey ?: @""]) {
+        gLastItemKey = k;
+        JBApplyQuality(item);
+        NSInteger q = [JBPrefs intKey:"JBDefaultQuality" default:0];
+        if (q > 0) JBLogPP(@"清晰度上限设为 %ldP", (long)q);
+    }
+}
+
+// 弹幕层隐藏
+static BOOL JBIsDanmakuView(UIView *v) {
+    NSString *cn = NSStringFromClass([v class]);
+    if (cn.length == 0) return NO;
+    static NSArray *keys;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ keys = @[@"Danmaku", @"Danmu", @"Barrage", @"Bullet"]; });
+    for (NSString *k in keys) {
+        if ([cn rangeOfString:k options:NSCaseInsensitiveSearch].location != NSNotFound) return YES;
+    }
+    return NO;
+}
+
+static void JBHideDanmakuIn(UIView *v, int depth) {
+    if (!v || depth > 30) return;
+    if (JBIsDanmakuView(v) && v.bounds.size.width > 40.0 && v.bounds.size.height > 20.0) {
+        if (![gDmAlpha objectForKey:v]) [gDmAlpha setObject:@(v.alpha) forKey:v];
+        if (v.alpha != 0.0) v.alpha = 0.0;
+        return;
+    }
+    for (UIView *s in [v.subviews copy]) JBHideDanmakuIn(s, depth + 1);
+}
+
+static void JBRestoreDanmaku(void) {
+    for (UIView *v in gDmAlpha) {
+        NSNumber *a = [gDmAlpha objectForKey:v];
+        if (a) v.alpha = a.doubleValue;
+    }
+    [gDmAlpha removeAllObjects];
+}
+
+static void JBTickPP(void) {
+    [JBPrefs invalidate];
+
+    if (![JBPrefs boolKey:"JBDanmakuOff" default:YES]) {
+        JBRestoreDanmaku();
+    } else {
+        for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+            if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+            for (UIWindow *w in ((UIWindowScene *)sc).windows) {
+                if (w.hidden) continue;
+                JBHideDanmakuIn(w, 0);
+            }
+        }
+    }
+
+    AVPlayer *p = gPlayer;
+    if (!p) return;
+    if (CACurrentMediaTime() > gRateDeadline) return;
+    JBApplyRate(p);
+}
+
+%hook AVPlayer
+
+- (void)play {
+    %orig;
+    JBTouchPlayer(self);
+}
+
+%end
+
+%hook AVPlayerLayer
+
+- (void)setPlayer:(AVPlayer *)player {
+    %orig;
+    if (player) JBTouchPlayer(player);
+}
+
+%end
+
+%ctor {
+    gDmAlpha = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsWeakMemory
+                                     valueOptions:NSPointerFunctionsStrongMemory];
+    dispatch_queue_t q = dispatch_get_main_queue();
+    dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+    dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
+                              (uint64_t)(1.0 * NSEC_PER_SEC), (uint64_t)(0.3 * NSEC_PER_SEC));
+    dispatch_source_set_event_handler(t, ^{ JBTickPP(); });
+    dispatch_resume(t);
+    JBLogPP(@"=== 播放偏好模块已加载（倍速/清晰度/弹幕） ===");
+}
