@@ -50,13 +50,25 @@
 			<key>cell</key>
 			<string>PSSwitchCell</string>
 			<key>default</key>
-			<true/>
+			<false/>
 			<key>defaults</key>
 			<string>com.jiboteng.hongguopip</string>
 			<key>key</key>
-			<string>JBHideBelow</string>
+			<string>JBHideInfo</string>
 			<key>label</key>
-			<string>清屏播放（只留视频）</string>
+			<string>清屏：隐藏剧名/热评</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.jiboteng.hongguopip</string>
+			<key>key</key>
+			<string>JBHideProgress</string>
+			<key>label</key>
+			<string>清屏：隐藏进度条</string>
 		</dict>
 		<dict>
 			<key>cell</key>

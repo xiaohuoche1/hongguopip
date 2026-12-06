@@ -12,6 +12,7 @@
 static dispatch_source_t gPPTimer;
 static __weak AVPlayer *gPlayer;
 static CALayer *JBBallFindPlayerLayerSafe(CALayer *l, int d);
+static NSMapTable<UIView *, NSNumber *> *gQsAlpha;
 static NSInteger gTickCount;
 static NSInteger gQuietHits;
 static BOOL gFQVFound;
@@ -98,30 +99,51 @@ static void JBTouchPlayer(AVPlayer *p) {
     }
 }
 
-#pragma mark - 红果播放页真实类名（由 0.9.0 日志确认）
+#pragma mark - 清屏（按红果真实类名，逐项可逆）
 
-static NSArray<NSString *> *JBFQVHideClasses(void) {
-    static NSArray *a;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        a = @[@"FQVShortVideoPlayerBottomView",   // 底部：进度条 + 选集 + 互动按钮
-              @"FQVShortVideoProgressView",       // 进度条
-              @"FQVShortVideoProgressFloatView",  // 拖动进度浮层
-              @"FQVShortVideoBaseInfoView",       // 剧名/热评/作者声明遮罩
-              @"BDADShortVideoAdBottomGuideView"];// 广告引导条
-    });
-    return a;
-}
-
-static BOOL JBFQVClassNameMatches(UIView *v) {
-    NSString *cn = NSStringFromClass([v class]);
-    for (NSString *c in JBFQVHideClasses()) {
-        if ([cn isEqualToString:c]) return YES;
+static void JBQuietRestoreAll(void) {
+    for (UIView *v in gQsAlpha) {
+        NSNumber *a = [gQsAlpha objectForKey:v];
+        if (a) v.alpha = a.doubleValue;
     }
-    return NO;
+    [gQsAlpha removeAllObjects];
 }
 
-static void JBSweepQuietIn(UIView *v, NSMapTable *tbl, BOOL hide, int depth);
+static void JBQuietWalk(UIView *v, BOOL hideInfo, BOOL hideProgress, int depth) {
+    if (!v || depth > 32) return;
+    NSString *cn = NSStringFromClass([v class]);
+    BOOL hit = (hideInfo && [cn isEqualToString:@"FQVShortVideoBaseInfoView"]) ||
+               (hideProgress && ([cn isEqualToString:@"FQVShortVideoProgressView"] ||
+                                 [cn isEqualToString:@"BDADShortVideoAdBottomGuideView"]));
+    if (hit) {
+        if (![gQsAlpha objectForKey:v]) [gQsAlpha setObject:@(v.alpha) forKey:v];
+        if (v.alpha != 0.0) {
+            v.alpha = 0.0;
+            gQuietHits++;
+            if (gQuietHits <= 12) JBLogPP(@"[QS] 隐藏 %@", cn);
+        }
+        return;
+    }
+    for (UIView *s in [v.subviews copy]) JBQuietWalk(s, hideInfo, hideProgress, depth + 1);
+}
+
+static void JBQuietTick(void) {
+    BOOL hideInfo = [JBPrefs boolKey:"JBHideInfo" default:NO];
+    BOOL hideProgress = [JBPrefs boolKey:"JBHideProgress" default:NO];
+
+    // 先全部还原，保证关掉开关立刻恢复
+    JBQuietRestoreAll();
+    if (!hideInfo && !hideProgress) return;
+
+    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+        if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+        for (UIWindow *w in ((UIWindowScene *)sc).windows) {
+            if (w.hidden) continue;
+            if ([NSStringFromClass([w class]) isEqualToString:@"JBBallWindow"]) continue;
+            JBQuietWalk(w, hideInfo, hideProgress, 0);
+        }
+    }
+}
 
 static NSString *JBChainOfPP(UIView *v) {
     NSMutableArray *a = [NSMutableArray array];
@@ -132,37 +154,6 @@ static NSString *JBChainOfPP(UIView *v) {
         cur = cur.superview;
     }
     return [a componentsJoinedByString:@" < "];
-}
-
-static void JBApplyQuietScreen(void) {
-    NSMapTable *tbl = gDmAlpha;   // 复用同一张 alpha 记录表
-    BOOL on = [JBPrefs boolKey:"JBHideBelow" default:YES];
-    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
-        if (![sc isKindOfClass:[UIWindowScene class]]) continue;
-        for (UIWindow *w in ((UIWindowScene *)sc).windows) {
-            if (w.hidden || [w isKindOfClass:NSClassFromString(@"JBBallWindow")]) continue;
-            JBSweepQuietIn(w, tbl, on, 0);
-        }
-    }
-}
-
-static void JBSweepQuietIn(UIView *v, NSMapTable *tbl, BOOL hide, int depth) {
-    if (!v || depth > 30) return;
-    if (JBFQVClassNameMatches(v)) {
-        if (hide) {
-            if (![tbl objectForKey:v]) [tbl setObject:@(v.alpha) forKey:v];
-            if (v.alpha != 0.0) {
-                v.alpha = 0.0;
-                gQuietHits++;
-                JBLogPP(@"[QS] 隐藏 %@", NSStringFromClass([v class]));
-            }
-        } else {
-            NSNumber *a = [tbl objectForKey:v];
-            if (a) { v.alpha = a.doubleValue; [tbl removeObjectForKey:v]; }
-        }
-        return;
-    }
-    for (UIView *s in [v.subviews copy]) JBSweepQuietIn(s, tbl, hide, depth + 1);
 }
 
 #pragma mark - FQVPlayer 方法自省（一次性，供下一版对接）
@@ -296,7 +287,7 @@ static void JBTickPP(void) {
         }
     }
 
-    JBApplyQuietScreen();
+    JBQuietTick();
     JBIntrospectFQVPlayer();
 
     AVPlayer *p = gPlayer;
@@ -433,6 +424,8 @@ static void JBDumpViewTree(NSString *why) {
 %end
 
 %ctor {
+    gQsAlpha = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsWeakMemory
+                                     valueOptions:NSPointerFunctionsStrongMemory];
     gDmAlpha = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsWeakMemory
                                      valueOptions:NSPointerFunctionsStrongMemory];
     dispatch_queue_t q = dispatch_get_main_queue();
