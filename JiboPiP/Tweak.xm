@@ -812,6 +812,7 @@ static NSString *JBBallLabelText(void) {
 @property (nonatomic, strong) NSTimer *timer;
 @property (nonatomic, assign) CFTimeInterval lastTouch;
 @property (nonatomic, assign) BOOL faded;
+@property (nonatomic, strong) UIView *menuOverlay;
 + (instancetype)shared;
 - (void)refresh;
 - (void)setActive:(BOOL)active;
@@ -1057,132 +1058,149 @@ static void JBBallFlashText(NSString *text) {
 
 - (void)onLongPress:(UILongPressGestureRecognizer *)g {
     if (g.state != UIGestureRecognizerStateBegan) return;
+    JBLog(@"长按触发，准备弹菜单（win=%@）", self.win ? NSStringFromCGRect(self.win.bounds) : @"nil");
     UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
     [gen impactOccurred];
     [self showMenu];
 }
 
+- (void)dismissMenu {
+    [self.menuOverlay removeFromSuperview];
+    self.menuOverlay = nil;
+}
+
 - (void)showMenu {
-    UIViewController *vc = self.win.rootViewController;
-    if (!vc || vc.presentedViewController) return;
+    if (self.menuOverlay) { [self dismissMenu]; return; }
+    if (!self.win) { JBLog(@"长按：悬浮球窗口不存在"); return; }
+
+    CGRect sb = self.win.bounds;
+    if (sb.size.width < 100.0 || sb.size.height < 100.0) sb = [UIScreen mainScreen].bounds;
+
+    // 半透明遮罩：点空白处关闭
+    UIControl *ov = [[UIControl alloc] initWithFrame:sb];
+    ov.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.35];
+    [ov addTarget:self action:@selector(dismissMenu) forControlEvents:UIControlEventTouchUpInside];
+    [self.win addSubview:ov];          // 直接挂到球窗口上，盖住球，避免被 rootVC 层级挡住
+    self.menuOverlay = ov;
+
+    CGFloat cardW = MIN(290.0, sb.size.width - 56.0);
+
+    // 先算行数
+    BOOL running = gPipActive;
+    AVPlayer *p = JBFindPlayer();
+    NSInteger curMode = JBEffectiveWindowMode();
+    BOOL hasOverride = ([[JBPrefs defaults] objectForKey:@"JBWinModeOverride"] != nil);
+
+    NSMutableArray *titles = [NSMutableArray array];
+    [titles addObject:(running ? @"关掉小窗" : @"开小窗")];
+    [titles addObject:@"上一集"];
+    [titles addObject:@"下一集"];
+    if (p) [titles addObject:(p.muted ? @"取消静音" : @"静音")];
+    if (p) [titles addObject:[NSString stringWithFormat:@"倍速 %.1f×", (double)p.rate]];
+    [titles addObject:(curMode == 1 ? @"小窗方式：自建窗（可点切换）" : @"小窗方式：系统画中画（可点切换）")];
+    if (hasOverride) [titles addObject:@"小窗方式：改回跟随设置"];
+    [titles addObject:@"悬浮球归位"];
+    [titles addObject:@"取消"];
+
+    CGFloat rowH = 46.0;
+    CGFloat cardH = rowH * titles.count + 16.0;
+
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake((sb.size.width - cardW) * 0.5,
+                                                            (sb.size.height - cardH) * 0.5,
+                                                            cardW, cardH)];
+    card.backgroundColor = [UIColor colorWithWhite:0.09 alpha:0.97];
+    card.layer.cornerRadius = 18.0;
+    card.layer.masksToBounds = YES;
+    [ov addSubview:card];
+
+    __weak JBBallController *weakSelf = self;
+    __block CGFloat y = 8.0;
+
+    for (NSUInteger i = 0; i < titles.count; i++) {
+        NSString *title = titles[i];
+        BOOL isCancel = [title isEqualToString:@"取消"];
+        UIControl *row = [[UIControl alloc] initWithFrame:CGRectMake(0, y, cardW, rowH)];
+        row.tag = 9500 + (NSInteger)i;
+        [row addTarget:self action:@selector(menuRowTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [card addSubview:row];
+
+        UILabel *lab = [[UILabel alloc] initWithFrame:CGRectMake(18.0, 0, cardW - 36.0, rowH)];
+        lab.text = title;
+        lab.font = [UIFont systemFontOfSize:15.0 weight:isCancel ? UIFontWeightRegular : UIFontWeightMedium];
+        lab.textColor = isCancel ? [UIColor colorWithWhite:1.0 alpha:0.55] : [UIColor whiteColor];
+        lab.userInteractionEnabled = NO;
+        [row addSubview:lab];
+
+        if (i > 0) {
+            UIView *line = [[UIView alloc] initWithFrame:CGRectMake(0, 0, cardW, 0.5)];
+            line.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.08];
+            [row addSubview:line];
+        }
+        y += rowH;
+    }
+    (void)weakSelf;
+    JBLog(@"长按：弹出菜单（%lu 项）", (unsigned long)titles.count);
+}
+
+- (void)menuRowTapped:(UIControl *)row {
+    NSInteger idx = row.tag - 9500;
+    [self dismissMenu];
 
     BOOL running = gPipActive;
     AVPlayer *p = JBFindPlayer();
-    NSString *epInfo = JBFindEpisodeInfo();
-
-    NSString *stat = JBStatSummary();
-    NSString *msg = epInfo ? ([stat length] ? [NSString stringWithFormat:@"%@\n%@", epInfo, stat] : epInfo) : stat;
-
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:(epInfo ?: @"红果小窗")
-                                                                message:msg
-                                                         preferredStyle:UIAlertControllerStyleActionSheet];
-
-    [ac addAction:[UIAlertAction actionWithTitle:(running ? @"关掉小窗" : @"开小窗")
-                                           style:UIAlertActionStyleDefault
-                                         handler:^(UIAlertAction *a) {
-        if (running) { JBStopPip(); return; }
-        if (JBEffectiveWindowMode() == 1) {
-            if (JBToggleFloat()) return;
-        }
-        JBStartPipRetry(3);
-    }]];
-
     NSInteger curMode = JBEffectiveWindowMode();
-    NSString *modeTitle = (curMode == 1) ? @"小窗方式：改为系统画中画" : @"小窗方式：改为自建悬浮窗";
-    [ac addAction:[UIAlertAction actionWithTitle:modeTitle
-                                           style:UIAlertActionStyleDefault
-                                         handler:^(UIAlertAction *a) {
+    BOOL hasOverride = ([[JBPrefs defaults] objectForKey:@"JBWinModeOverride"] != nil);
+
+    NSInteger n = idx;
+    NSInteger i = 0;
+
+    if (n == i++) {                                   // 开 / 关
+        if (running) { JBStopPip(); return; }
+        if (curMode == 1 && JBToggleFloat()) return;
+        JBStartPipRetry(3);
+        return;
+    }
+    if (n == i++) {                                   // 上一集
+        BOOL ok = JBJumpEpisode(-1);
+        [self.ball flashText:(ok ? @"上一集" : @"没找到")];
+        return;
+    }
+    if (n == i++) {                                   // 下一集
+        BOOL ok = JBJumpEpisode(1);
+        [self.ball flashText:(ok ? @"下一集" : @"没找到")];
+        return;
+    }
+    if (p && n == i++) {                              // 静音
+        p.muted = !p.muted;
+        JBSaveMute(p.muted);
+        [self.ball flashText:(p.muted ? @"静音" : @"有声")];
+        return;
+    }
+    if (p && n == i++) {                              // 倍速
+        double r = (double)p.rate;
+        double next = (r < 1.2) ? 1.5 : (r < 1.7 ? 2.0 : 1.0);
+        JBApplyRate(next);
+        [self.ball flashText:[NSString stringWithFormat:@"%.1f×", next]];
+        return;
+    }
+    if (n == i++) {                                   // 小窗方式切换
         NSInteger nv = (curMode == 1) ? 0 : 1;
         JBSetWindowModeOverride(nv);
-        [[self ball] flashText:(nv == 1 ? @"自建窗" : @"系统画中画")];
-    }]];
-
-    if ([[JBPrefs defaults] objectForKey:@"JBWinModeOverride"]) {
-        [ac addAction:[UIAlertAction actionWithTitle:@"小窗方式：改回跟随设置"
-                                               style:UIAlertActionStyleDefault
-                                             handler:^(UIAlertAction *a) {
-            NSUserDefaults *d = [JBPrefs defaults];
-            [d removeObjectForKey:@"JBWinModeOverride"];
-            [d synchronize];
-            [[self ball] flashText:@"跟随设置"];
-        }]];
+        [self.ball flashText:(nv == 1 ? @"自建窗" : @"系统画中画")];
+        return;
     }
-
-    [ac addAction:[UIAlertAction actionWithTitle:@"下一集"
-                                           style:UIAlertActionStyleDefault
-                                         handler:^(UIAlertAction *a) {
-        BOOL ok = JBJumpEpisode(1);
-        [[self ball] flashText:(ok ? @"下一集" : @"没找到")];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.4 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            NSString *ep = JBFindEpisodeInfo();
-            if (ep) JBLog(@"切换后剧集信息：%@", ep);
-        });
-    }]];
-
-    [ac addAction:[UIAlertAction actionWithTitle:@"上一集"
-                                           style:UIAlertActionStyleDefault
-                                         handler:^(UIAlertAction *a) {
-        BOOL ok = JBJumpEpisode(-1);
-        [[self ball] flashText:(ok ? @"上一集" : @"没找到")];
-    }]];
-
-    if (p) {
-        [ac addAction:[UIAlertAction actionWithTitle:(p.muted ? @"取消静音" : @"静音")
-                                               style:UIAlertActionStyleDefault
-                                             handler:^(UIAlertAction *a) {
-            p.muted = !p.muted;
-            JBSaveMute(p.muted);
-            [[self ball] flashText:p.muted ? @"静音" : @"有声"];
-        }]];
-        [ac addAction:[UIAlertAction actionWithTitle:@"倍速 1.0×"
-                                               style:UIAlertActionStyleDefault
-                                             handler:^(UIAlertAction *a) {
-            JBApplyRate(1.0); [[self ball] flashText:@"1×"];
-        }]];
-        [ac addAction:[UIAlertAction actionWithTitle:@"倍速 1.5×"
-                                               style:UIAlertActionStyleDefault
-                                             handler:^(UIAlertAction *a) {
-            JBApplyRate(1.5); [[self ball] flashText:@"1.5×"];
-        }]];
-        [ac addAction:[UIAlertAction actionWithTitle:@"倍速 2.0×"
-                                               style:UIAlertActionStyleDefault
-                                             handler:^(UIAlertAction *a) {
-            JBApplyRate(2.0); [[self ball] flashText:@"2×"];
-        }]];
-    } else {
-        [ac addAction:[UIAlertAction actionWithTitle:@"未找到播放器（先播放视频）"
-                                               style:UIAlertActionStyleDefault
-                                             handler:nil]];
+    if (hasOverride && n == i++) {                    // 跟随设置
+        NSUserDefaults *d = [JBPrefs defaults];
+        [d removeObjectForKey:@"JBWinModeOverride"];
+        [d synchronize];
+        [self.ball flashText:@"跟随设置"];
+        return;
     }
-
-    // 定时关闭：未设置时点一下 = 30 分钟后暂停，已设置则显示剩余并可取消
-    if (gSleepDeadline > 0.0) {
-        NSInteger left = (NSInteger)ceil((gSleepDeadline - CACurrentMediaTime()) / 60.0);
-        NSString *t = [NSString stringWithFormat:@"取消定时关闭（剩 %ld 分）", (long)MAX(1, left)];
-        [ac addAction:[UIAlertAction actionWithTitle:t
-                                               style:UIAlertActionStyleDestructive
-                                             handler:^(UIAlertAction *a) {
-            [self setSleepTimer:0];
-        }]];
-    } else {
-        [ac addAction:[UIAlertAction actionWithTitle:@"30 分钟后自动暂停"
-                                               style:UIAlertActionStyleDefault
-                                             handler:^(UIAlertAction *a) {
-            [self setSleepTimer:30];
-        }]];
-    }
-
-    [ac addAction:[UIAlertAction actionWithTitle:@"悬浮球归位"
-                                           style:UIAlertActionStyleDefault
-                                         handler:^(UIAlertAction *a) {
+    if (n == i++) {                                   // 归位
         [self resetPosition];
-    }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-
-    ac.popoverPresentationController.sourceView = self.ball;
-    ac.popoverPresentationController.sourceRect = self.ball.bounds;
-    [vc presentViewController:ac animated:YES completion:nil];
+        return;
+    }
+    // 取消：什么都不做
 }
 
 #pragma mark 播放进度
