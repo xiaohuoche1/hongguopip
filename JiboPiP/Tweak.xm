@@ -27,6 +27,8 @@ static __weak AVPictureInPictureController *gLastPip = nil;
 
 static void JBBallSetActive(BOOL active);
 static void JBTogglePip(void);
+static void JBBallFailFeedback(void);
+static void JBBallFlashText(NSString *text);
 
 #pragma mark - 日志
 
@@ -159,6 +161,7 @@ static void JBStartPipRetry(NSInteger left) {
 
     if (left <= 0) {
         JBLog(@"isPictureInPicturePossible = NO，放弃（当前没有可开小窗的播放器）");
+        JBBallFailFeedback();
         return;
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
@@ -323,12 +326,74 @@ static void JBApplyWindowScale(void) {
     }
 }
 
+#pragma mark - 播放器访问
+
+static AVPlayer *JBFindPlayerInVC(UIViewController *vc, NSInteger depth) {
+    if (!vc || depth > 12) return nil;
+
+    if ([vc isKindOfClass:[AVPlayerViewController class]]) {
+        AVPlayer *p = [(AVPlayerViewController *)vc player];
+        if (p) return p;
+    }
+    for (UIViewController *c in vc.childViewControllers) {
+        AVPlayer *p = JBFindPlayerInVC(c, depth + 1);
+        if (p) return p;
+    }
+    if (vc.presentedViewController) {
+        return JBFindPlayerInVC(vc.presentedViewController, depth + 1);
+    }
+    return nil;
+}
+
+/// 优先从小窗内容源里拿 playerLayer.player，其次遍历 AVPlayerViewController
+static AVPlayer *JBFindPlayer(void) {
+    for (AVPictureInPictureController *c in gPipTable.allObjects) {
+        @try {
+            id cs = [c valueForKey:@"contentSource"];
+            if (!cs) continue;
+            id pl = [cs valueForKey:@"playerLayer"];
+            if ([pl isKindOfClass:[AVPlayerLayer class]]) {
+                AVPlayer *p = [(AVPlayerLayer *)pl player];
+                if (p) return p;
+            }
+        } @catch (NSException *e) {
+            (void)e;
+        }
+    }
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        AVPlayer *p = JBFindPlayerInVC(w.rootViewController, 0);
+        if (p) return p;
+    }
+    return nil;
+}
+
+static void JBApplyRate(double rate) {
+    AVPlayer *p = JBFindPlayer();
+    if (!p) return;
+    if (p.rate > 0.01) {
+        [p setRate:(float)rate];
+    } else {
+        // 暂停状态改 defaultRate，避免 setRate 直接把片子跑起来
+        @try {
+            [p setValue:@(rate) forKey:@"defaultRate"];
+        } @catch (NSException *e) {
+            (void)e;
+        }
+    }
+    JBLog(@"设置倍速 %.2fx", rate);
+}
+
 #pragma mark - 悬浮球视图
 
 @interface JBBallView : UIView
 @property (nonatomic, strong) CAGradientLayer *grad;
 @property (nonatomic, strong) UILabel *label;
+@property (nonatomic, strong) CAShapeLayer *ring;
 @property (nonatomic, assign) BOOL activeState;
+@property (nonatomic, assign) CGFloat progress;
+@property (nonatomic, assign) NSInteger flashToken;
+- (void)flashText:(NSString *)text;
+- (void)flashFail;
 @end
 
 @implementation JBBallView
@@ -347,7 +412,16 @@ static void JBApplyWindowScale(void) {
         _grad = [CAGradientLayer layer];
         _grad.startPoint = CGPointMake(0.0, 0.0);
         _grad.endPoint = CGPointMake(1.0, 1.0);
-        [self.layer insertSublayer:_grad atIndex:0];
+        [self.layer addSublayer:_grad];
+
+        _ring = [CAShapeLayer layer];
+        _ring.fillColor = [UIColor clearColor].CGColor;
+        _ring.strokeColor = [UIColor colorWithWhite:1.0 alpha:0.95].CGColor;
+        _ring.lineCap = kCALineCapRound;
+        _ring.strokeStart = 0.0;
+        _ring.strokeEnd = 0.0;
+        _ring.hidden = YES;
+        [self.layer addSublayer:_ring];
 
         _label = [[UILabel alloc] initWithFrame:CGRectZero];
         _label.text = @"红果";
@@ -369,6 +443,16 @@ static void JBApplyWindowScale(void) {
     self.grad.cornerRadius = side * 0.5;
     self.label.frame = self.bounds;
     self.label.font = [UIFont systemFontOfSize:side * 0.30 weight:UIFontWeightHeavy];
+
+    self.ring.frame = self.bounds;
+    self.ring.lineWidth = MAX(2.0, side * 0.055);
+    CGFloat inset = self.ring.lineWidth * 0.5 + 1.0;
+    UIBezierPath *path = [UIBezierPath bezierPathWithArcCenter:CGPointMake(side * 0.5, side * 0.5)
+                                                       radius:side * 0.5 - inset
+                                                   startAngle:-M_PI_2
+                                                     endAngle:M_PI * 1.5
+                                                    clockwise:YES];
+    self.ring.path = path.CGPath;
 }
 
 - (void)applyIdleStyle {
@@ -381,7 +465,6 @@ static void JBApplyWindowScale(void) {
 - (void)setActiveState:(BOOL)activeState {
     _activeState = activeState;
     if (activeState) {
-        // 小窗进行中：深红 + 亮白描边，状态一眼可辨
         self.grad.colors = @[(id)[UIColor colorWithRed:0.72 green:0.05 blue:0.09 alpha:1.0].CGColor,
                              (id)[UIColor colorWithRed:0.94 green:0.20 blue:0.22 alpha:1.0].CGColor];
         self.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.95].CGColor;
@@ -391,6 +474,42 @@ static void JBApplyWindowScale(void) {
     }
 }
 
+- (void)setProgress:(CGFloat)progress {
+    if (!isfinite(progress)) progress = 0.0;
+    progress = MAX(0.0, MIN(1.0, progress));
+    if (fabs(progress - _progress) < 0.004) return;
+    _progress = progress;
+    [CATransaction begin];
+    [CATransaction setAnimationDuration:0.35];
+    self.ring.strokeEnd = progress;
+    [CATransaction commit];
+    self.ring.hidden = (progress <= 0.0001);
+}
+
+- (void)flashText:(NSString *)text {
+    if (text.length == 0) return;
+    self.flashToken++;
+    NSInteger token = self.flashToken;
+
+    self.label.text = text;
+    self.label.font = [UIFont systemFontOfSize:self.bounds.size.height * 0.26 weight:UIFontWeightHeavy];
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.1 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (token != self.flashToken) return;
+        self.label.text = @"红果";
+        [self setNeedsLayout];
+    });
+}
+
+- (void)flashFail {
+    CAKeyframeAnimation *shake = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.x"];
+    shake.values = @[@0.0, @-6.0, @6.0, @-4.0, @4.0, @0.0];
+    shake.duration = 0.36;
+    [self.layer addAnimation:shake forKey:@"jb.shake"];
+    [self flashText:@"无小窗"];
+}
+
 @end
 
 #pragma mark - 悬浮球控制器
@@ -398,9 +517,11 @@ static void JBApplyWindowScale(void) {
 @interface JBBallController : NSObject
 @property (nonatomic, strong) UIWindow *win;
 @property (nonatomic, strong) JBBallView *ball;
+@property (nonatomic, strong) NSTimer *timer;
 + (instancetype)shared;
 - (void)refresh;
 - (void)setActive:(BOOL)active;
+- (void)failFeedback;
 @end
 
 static __weak JBBallController *gBallCtrl = nil;
@@ -425,11 +546,28 @@ static void JBBallSetActive(BOOL active) {
     });
 }
 
+static void JBBallFailFeedback(void) {
+    JBBallController *c = gBallCtrl;
+    if (!c) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [c failFeedback];
+    });
+}
+
+static void JBBallFlashText(NSString *text) {
+    JBBallController *c = gBallCtrl;
+    if (!c) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[c ball] flashText:text];
+    });
+}
+
 #pragma mark 尺寸与位置
 
 - (CGRect)screenBounds {
     UIScreen *s = self.win.windowScene.screen ?: [UIScreen mainScreen];
-    return s ? s.bounds : [UIScreen mainScreen].bounds;
+    if (s) return s.bounds;
+    return [UIScreen mainScreen].bounds;
 }
 
 - (CGFloat)ballSize {
@@ -439,7 +577,6 @@ static void JBBallSetActive(BOOL active) {
     return size;
 }
 
-/// 窗口比球大 8pt（给阴影留空间）
 - (CGRect)windowRectForSize:(CGFloat)size side:(NSInteger)side ratio:(CGFloat)ratio {
     CGRect sb = [self screenBounds];
     CGFloat margin = 8.0;
@@ -476,6 +613,14 @@ static void JBBallSetActive(BOOL active) {
     }
 }
 
+- (void)resetPosition {
+    [[JBPrefs defaults] setInteger:1 forKey:[NSString stringWithUTF8String:kJBEdgeSide]];
+    [[JBPrefs defaults] setDouble:0.62 forKey:[NSString stringWithUTF8String:kJBBallY]];
+    [[JBPrefs defaults] synchronize];
+    [self applyPositionAnimated:YES];
+    [self.ball flashText:@"归位"];
+}
+
 - (CGPoint)clampCenter:(CGPoint)c {
     CGRect sb = [self screenBounds];
     CGFloat halfW = self.win.bounds.size.width * 0.5;
@@ -494,7 +639,12 @@ static void JBBallSetActive(BOOL active) {
     self.win.center = [self clampCenter:c];
     [g setTranslation:CGPointZero inView:nil];
 
+    if (g.state == UIGestureRecognizerStateBegan) {
+        self.ball.alpha = 0.72;      // 拖动时降透明，防误触
+    }
     if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
+        self.ball.alpha = [JBPrefs doubleKey:kJBBallAlpha default:1.0];
+
         CGRect sb = [self screenBounds];
         NSInteger side = (self.win.center.x < sb.size.width * 0.5) ? 0 : 1;
 
@@ -532,6 +682,137 @@ static void JBBallSetActive(BOOL active) {
     });
 }
 
+- (void)onDoubleTap:(UITapGestureRecognizer *)g {
+    if (!self.win) return;
+
+    NSInteger mode = [JBPrefs intKey:kJBDoubleTap default:0];
+    if (mode == 2) return;                     // 已关闭双击
+
+    AVPlayer *p = JBFindPlayer();
+    if (!p) {
+        [self.ball flashText:@"无播放器"];
+        return;
+    }
+
+    if (mode == 1) {                           // 双击静音
+        p.muted = !p.muted;
+        [self.ball flashText:p.muted ? @"静音" : @"有声"];
+        JBLog(@"双击：静音 = %@", p.muted ? @"是" : @"否");
+        return;
+    }
+
+    float cur = p.rate > 0.01 ? p.rate : 1.0f;
+    if (p.rate <= 0.01) {
+        id dr = nil;
+        @try {
+            dr = [p valueForKey:@"defaultRate"];
+        } @catch (NSException *e) {
+            (void)e;
+        }
+        if ([dr isKindOfClass:[NSNumber class]] && [dr floatValue] > 0.01) cur = [dr floatValue];
+    }
+    NSArray<NSNumber *> *seq = @[@1.0, @1.25, @1.5, @2.0, @2.5];
+    NSUInteger idx = 0;
+    for (NSUInteger i = 0; i < seq.count; i++) {
+        if (fabs(seq[i].doubleValue - cur) < 0.06) { idx = i; break; }
+        if (seq[i].doubleValue < cur) idx = i;
+    }
+    double next = seq[(idx + 1) % seq.count].doubleValue;
+    JBApplyRate(next);
+    [self.ball flashText:[NSString stringWithFormat:@"%g×", next]];
+}
+
+- (void)onLongPress:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+    [gen impactOccurred];
+    [self showMenu];
+}
+
+- (void)showMenu {
+    UIViewController *vc = self.win.rootViewController;
+    if (!vc || vc.presentedViewController) return;
+
+    BOOL running = gPipActive;
+    AVPlayer *p = JBFindPlayer();
+
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"红果小窗"
+                                                                message:nil
+                                                         preferredStyle:UIAlertControllerStyleActionSheet];
+
+    [ac addAction:[UIAlertAction actionWithTitle:(running ? @"关掉小窗" : @"开小窗")
+                                           style:UIAlertActionStyleDefault
+                                         handler:^(UIAlertAction *a) {
+        if (running) JBStopPip(); else JBStartPipRetry(4);
+    }]];
+
+    if (p) {
+        [ac addAction:[UIAlertAction actionWithTitle:(p.muted ? @"取消静音" : @"静音")
+                                               style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *a) {
+            p.muted = !p.muted;
+            [[self ball] flashText:p.muted ? @"静音" : @"有声"];
+        }]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"倍速 1.0×"
+                                               style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *a) {
+            JBApplyRate(1.0); [[self ball] flashText:@"1×"];
+        }]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"倍速 1.5×"
+                                               style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *a) {
+            JBApplyRate(1.5); [[self ball] flashText:@"1.5×"];
+        }]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"倍速 2.0×"
+                                               style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *a) {
+            JBApplyRate(2.0); [[self ball] flashText:@"2×"];
+        }]];
+    } else {
+        [ac addAction:[UIAlertAction actionWithTitle:@"未找到播放器（先播放视频）"
+                                               style:UIAlertActionStyleDefault
+                                             handler:nil]];
+    }
+
+    [ac addAction:[UIAlertAction actionWithTitle:@"悬浮球归位"
+                                           style:UIAlertActionStyleDefault
+                                         handler:^(UIAlertAction *a) {
+        [self resetPosition];
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+
+    ac.popoverPresentationController.sourceView = self.ball;
+    ac.popoverPresentationController.sourceRect = self.ball.bounds;
+    [vc presentViewController:ac animated:YES completion:nil];
+}
+
+#pragma mark 播放进度
+
+- (void)tick {
+    if (!self.ball) return;
+    if (![JBPrefs boolKey:kJBShowRing default:YES]) {
+        self.ball.progress = 0.0;
+        return;
+    }
+    AVPlayer *p = JBFindPlayer();
+    AVPlayerItem *item = p.currentItem;
+    if (!item) {
+        self.ball.progress = 0.0;
+        return;
+    }
+    double dur = CMTimeGetSeconds(item.duration);
+    double cur = CMTimeGetSeconds(p.currentTime);
+    if (!isfinite(dur) || !isfinite(cur) || dur <= 0.0) {
+        self.ball.progress = 0.0;
+        return;
+    }
+    self.ball.progress = (CGFloat)(cur / dur);
+}
+
+- (void)failFeedback {
+    [self.ball flashFail];
+}
+
 #pragma mark 生命周期
 
 - (void)refresh {
@@ -550,13 +831,11 @@ static void JBBallSetActive(BOOL active) {
 
     @try {
         UIWindow *w = nil;
-        if (@available(iOS 13.0, *)) {
-            for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
-                if (![scene isKindOfClass:[UIWindowScene class]]) continue;
-                if (scene.activationState != UISceneActivationStateForegroundActive) continue;
-                w = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
-                break;
-            }
+        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+            if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+            if (scene.activationState != UISceneActivationStateForegroundActive) continue;
+            w = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+            break;
         }
         if (!w) {
             w = [[UIWindow alloc] initWithFrame:[self screenBounds]];
@@ -577,14 +856,33 @@ static void JBBallSetActive(BOOL active) {
 
         UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPan:)];
         [ball addGestureRecognizer:pan];
+
+        UITapGestureRecognizer *doubleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onDoubleTap:)];
+        doubleTap.numberOfTapsRequired = 2;
+        [ball addGestureRecognizer:doubleTap];
+
         UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTap:)];
+        tap.numberOfTapsRequired = 1;
+        [tap requireGestureRecognizerToFail:doubleTap];
         [ball addGestureRecognizer:tap];
+
+        UILongPressGestureRecognizer *press = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(onLongPress:)];
+        press.minimumPressDuration = 0.45;
+        [ball addGestureRecognizer:press];
 
         self.win.alpha = [JBPrefs doubleKey:kJBBallAlpha default:1.0];
         [self applyPositionAnimated:NO];
         [self setActive:gPipActive];
 
-        // 旋转 / 尺寸变化后重新贴边
+        if (!self.timer) {
+            self.timer = [NSTimer scheduledTimerWithTimeInterval:1.0
+                                                          target:self
+                                                        selector:@selector(tick)
+                                                        userInfo:nil
+                                                         repeats:YES];
+            self.timer.tolerance = 0.3;
+        }
+
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(onOrientation)
                                                      name:UIDeviceOrientationDidChangeNotification
@@ -592,6 +890,10 @@ static void JBBallSetActive(BOOL active) {
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(onActive)
                                                      name:UIApplicationDidBecomeActiveNotification
+                                                   object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(onResignActive)
+                                                     name:UIApplicationWillResignActiveNotification
                                                    object:nil];
 
         JBLog(@"悬浮球已创建 size=%.0f", size);
@@ -611,6 +913,17 @@ static void JBBallSetActive(BOOL active) {
     [self refresh];
 }
 
+/// 退到后台自动开小窗（可选，默认关）
+- (void)onResignActive {
+    if (![JBPrefs boolKey:kJBAutoOnBackground default:NO]) return;
+    if (gPipActive) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        JBLog(@"退到后台：尝试自动开小窗");
+        JBStartPipRetry(2);
+    });
+}
+
 - (void)setActive:(BOOL)active {
     if (!self.ball) return;
     self.ball.activeState = active;
@@ -619,6 +932,10 @@ static void JBBallSetActive(BOOL active) {
 - (void)teardown {
     if (!self.win) return;
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+    if (self.timer) {
+        [self.timer invalidate];
+        self.timer = nil;
+    }
     self.win.hidden = YES;
     self.win = nil;
     self.ball = nil;

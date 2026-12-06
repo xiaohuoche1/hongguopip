@@ -13,6 +13,8 @@ const char *kJBTapAction        = "JBTapAction";
 const char *kJBAspect           = "JBAspect";
 const char *kJBWindowScale      = "JBWindowScale";
 const char *kJBAutoOnBackground = "JBAutoOnBackground";
+const char *kJBDoubleTap        = "JBDoubleTap";
+const char *kJBShowRing         = "JBShowRing";
 const char *kJBLogEnabled       = "JBLogEnabled";
 
 @implementation JBPrefs

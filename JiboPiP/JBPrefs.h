@@ -24,8 +24,12 @@ extern const char *kJBTapAction;
 extern const char *kJBAspect;
 /// 小窗宽度占屏幕比例（double，0.22 – 0.75）
 extern const char *kJBWindowScale;
-/// 开小窗后自动降低亮度以外的东西——预留：退到后台自动开小窗（bool）
+/// 退到后台自动开小窗（bool）
 extern const char *kJBAutoOnBackground;
+/// 双击悬浮球的动作（int：0 = 循环倍速，1 = 静音切换，2 = 关闭双击）
+extern const char *kJBDoubleTap;
+/// 球外圈显示播放进度（bool）
+extern const char *kJBShowRing;
 /// 写诊断日志（bool）
 extern const char *kJBLogEnabled;
 
