@@ -143,6 +143,66 @@ static void JBTickPP(void) {
     JBApplyRate(p);
 }
 
+#pragma mark - 诊断：把红果自己的设置键与播放面板类名写进日志
+
+static void JBDumpDefaults(void) {
+    NSDictionary *d = [[NSUserDefaults standardUserDefaults] dictionaryRepresentation];
+    NSArray *keys = @[@"rate", @"speed", @"quality", @"definition", @"resolution", @"danmu", @"danmaku",
+                      @"barrage", @"play", @"screen", @"clarity"];
+    NSMutableArray *hit = [NSMutableArray array];
+    for (NSString *k in d) {
+        NSString *lk = [k lowercaseString];
+        for (NSString *kw in keys) {
+            if ([lk rangeOfString:kw].location != NSNotFound) { [hit addObject:k]; break; }
+        }
+    }
+    JBLogPP(@"默认值总数 %lu，命中 %lu 个：%@", (unsigned long)d.count, (unsigned long)hit.count,
+            [hit componentsJoinedByString:@","]);
+    for (NSString *k in hit) {
+        id v = d[k];
+        JBLogPP(@"  %@ = %@", k, [v isKindOfClass:[NSString class]] || [v isKindOfClass:[NSNumber class]] ? v : NSStringFromClass([v class]));
+    }
+}
+
+static NSString *JBChainOf(UIView *v) {
+    NSMutableArray *a = [NSMutableArray array];
+    UIView *cur = v;
+    int i = 0;
+    while (cur && i++ < 7) {
+        [a addObject:NSStringFromClass([cur class])];
+        cur = cur.superview;
+    }
+    return [a componentsJoinedByString:@" < "];
+}
+
+static void JBDumpPanelIn(UIView *v, NSMutableSet *seen, int depth) {
+    if (!v || depth > 30) return;
+    if ([v isKindOfClass:[UILabel class]]) {
+        NSString *t = ((UILabel *)v).text;
+        if (t.length > 0 && t.length < 12) {
+            NSArray *watch = @[@"当前倍速", @"清晰度", @"清屏播放", @"弹幕", @"画幅设置", @"字体大小", @"设置默认倍速"];
+            for (NSString *w in watch) {
+                if ([t isEqualToString:w] && ![seen containsObject:w]) {
+                    [seen addObject:w];
+                    JBLogPP(@"面板项「%@」层级：%@", w, JBChainOf(v));
+                }
+            }
+        }
+    }
+    for (UIView *s in [v.subviews copy]) JBDumpPanelIn(s, seen, depth + 1);
+}
+
+static void JBDumpPanel(void) {
+    NSMutableSet *seen = [NSMutableSet set];
+    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+        if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+        for (UIWindow *w in ((UIWindowScene *)sc).windows) {
+            if (w.hidden) continue;
+            JBDumpPanelIn(w, seen, 0);
+        }
+    }
+}
+
 %hook AVPlayer
 
 - (void)play {
@@ -168,7 +228,13 @@ static void JBTickPP(void) {
     dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
     dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
                               (uint64_t)(1.0 * NSEC_PER_SEC), (uint64_t)(0.3 * NSEC_PER_SEC));
-    dispatch_source_set_event_handler(t, ^{ JBTickPP(); });
+    static NSInteger tick = 0;
+    dispatch_source_set_event_handler(t, ^{
+        JBTickPP();
+        tick++;
+        if (tick == 3) JBDumpDefaults();
+        if (tick % 3 == 0 && tick < 200) JBDumpPanel();
+    });
     dispatch_resume(t);
     JBLogPP(@"=== 播放偏好模块已加载（倍速/清晰度/弹幕） ===");
 }
