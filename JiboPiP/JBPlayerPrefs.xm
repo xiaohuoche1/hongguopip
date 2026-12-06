@@ -93,6 +93,122 @@ static void JBTouchPlayer(AVPlayer *p) {
     }
 }
 
+#pragma mark - 红果播放页真实类名（由 0.9.0 日志确认）
+
+static NSArray<NSString *> *JBFQVHideClasses(void) {
+    static NSArray *a;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        a = @[@"FQVShortVideoPlayerBottomView",   // 底部：进度条 + 选集 + 互动按钮
+              @"FQVShortVideoProgressView",       // 进度条
+              @"FQVShortVideoProgressFloatView",  // 拖动进度浮层
+              @"FQVShortVideoBaseInfoView",       // 剧名/热评/作者声明遮罩
+              @"BDADShortVideoAdBottomGuideView"];// 广告引导条
+    });
+    return a;
+}
+
+static BOOL JBFQVClassNameMatches(UIView *v) {
+    NSString *cn = NSStringFromClass([v class]);
+    for (NSString *c in JBFQVHideClasses()) {
+        if ([cn isEqualToString:c]) return YES;
+    }
+    return NO;
+}
+
+static void JBSweepQuietIn(UIView *v, NSMapTable *tbl, BOOL hide, int depth);
+
+static NSString *JBChainOfPP(UIView *v) {
+    NSMutableArray *a = [NSMutableArray array];
+    UIView *cur = v;
+    int i = 0;
+    while (cur && i++ < 7) {
+        [a addObject:NSStringFromClass([cur class])];
+        cur = cur.superview;
+    }
+    return [a componentsJoinedByString:@" < "];
+}
+
+static void JBApplyQuietScreen(void) {
+    NSMapTable *tbl = gDmAlpha;   // 复用同一张 alpha 记录表
+    BOOL on = [JBPrefs boolKey:"JBHideBelow" default:YES];
+    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+        if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+        for (UIWindow *w in ((UIWindowScene *)sc).windows) {
+            if (w.hidden || [w isKindOfClass:NSClassFromString(@"JBBallWindow")]) continue;
+            JBSweepQuietIn(w, tbl, on, 0);
+        }
+    }
+}
+
+static void JBSweepQuietIn(UIView *v, NSMapTable *tbl, BOOL hide, int depth) {
+    if (!v || depth > 30) return;
+    if (JBFQVClassNameMatches(v)) {
+        if (hide) {
+            if (![tbl objectForKey:v]) [tbl setObject:@(v.alpha) forKey:v];
+            if (v.alpha != 0.0) v.alpha = 0.0;
+        } else {
+            NSNumber *a = [tbl objectForKey:v];
+            if (a) { v.alpha = a.doubleValue; [tbl removeObjectForKey:v]; }
+        }
+        return;
+    }
+    for (UIView *s in [v.subviews copy]) JBSweepQuietIn(s, tbl, hide, depth + 1);
+}
+
+#pragma mark - FQVPlayer 方法自省（一次性，供下一版对接）
+
+static void JBIntrospectFQVPlayer(void) {
+    static BOOL done = NO;
+    if (done) return;
+    UIView *target = nil;
+    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+        if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+        for (UIWindow *w in ((UIWindowScene *)sc).windows) {
+            if (w.hidden) continue;
+            NSMutableArray *stack = [NSMutableArray arrayWithObject:w];
+            int guard = 0;
+            while (stack.count > 0 && guard++ < 4000) {
+                UIView *v = stack.lastObject;
+                [stack removeLastObject];
+                if ([NSStringFromClass([v class]) isEqualToString:@"FQVPlayer"]) { target = v; break; }
+                for (UIView *s in v.subviews) [stack addObject:s];
+            }
+            if (target) break;
+        }
+        if (target) break;
+    }
+    if (!target) return;
+    done = YES;
+
+    JBLogPP(@"[FQV] 找到 FQVPlayer %p，类链：%@", target, JBChainOfPP(target));
+    NSArray *kw = @[@"pip", @"picture", @"rate", @"speed", @"quality", @"definition", @"clear", @"danmu", @"float", @"small"];
+    unsigned int cnt = 0;
+    Method *ms = class_copyMethodList([target class], &cnt);
+    for (unsigned int i = 0; i < cnt; i++) {
+        NSString *n = NSStringFromSelector(method_getName(ms[i]));
+        NSString *ln = [n lowercaseString];
+        for (NSString *k in kw) {
+            if ([ln rangeOfString:k].location != NSNotFound) { JBLogPP(@"[FQV] - %@", n); break; }
+        }
+    }
+    free(ms);
+
+    // 看看 ivar 里有没有现成的播放器对象
+    unsigned int ic = 0;
+    Ivar *ivs = class_copyIvarList([target class], &ic);
+    for (unsigned int i = 0; i < ic && i < 60; i++) {
+        const char *n = ivar_getName(ivs[i]);
+        if (!n) continue;
+        NSString *ns = [NSString stringWithUTF8String:n];
+        NSString *ln = ns.lowercaseString;
+        for (NSString *k in kw) {
+            if ([ln rangeOfString:k].location != NSNotFound) { JBLogPP(@"[FQV] ivar %@ (%s)", ns, ivar_getTypeEncoding(ivs[i])); break; }
+        }
+    }
+    free(ivs);
+}
+
 // 弹幕层隐藏
 static BOOL JBIsDanmakuView(UIView *v) {
     NSString *cn = NSStringFromClass([v class]);
@@ -138,6 +254,9 @@ static void JBTickPP(void) {
             }
         }
     }
+
+    JBApplyQuietScreen();
+    JBIntrospectFQVPlayer();
 
     AVPlayer *p = gPlayer;
     if (!p) return;
@@ -248,6 +367,26 @@ static void JBDumpViewTree(NSString *why) {
 - (void)setPlayer:(AVPlayer *)player {
     %orig;
     if (player) JBTouchPlayer(player);
+}
+
+%end
+
+%hook AVPlayer
+
+- (void)setRate:(float)rate {
+    %orig;
+    if (!gPlayer) {
+        gPlayer = self;
+        JBLogPP(@"[AVP] 捕获 AVPlayer（setRate %.2f）", rate);
+    }
+    if (rate > 0.01) gRateDeadline = CACurrentMediaTime() + 8.0;
+}
+
+- (void)replaceCurrentItemWithPlayerItem:(AVPlayerItem *)item {
+    %orig;
+    gPlayer = self;
+    JBLogPP(@"[AVP] 换片源，捕获 AVPlayer");
+    JBTouchPlayer(self);
 }
 
 %end
