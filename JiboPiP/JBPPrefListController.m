@@ -143,7 +143,7 @@
 
     BOOL on = [JBPrefs boolKey:kJBEnabled default:YES] && [JBPrefs boolKey:kJBShowBall default:YES];
 
-    self.verLabel.text = @" v0.3.0 ";
+    self.verLabel.text = @" v0.3.1 ";
     self.metaLabel.text = [NSString stringWithFormat:@"球径 %ldpt · 不透明度 %ld%% · %@%@",
                            (long)size, (long)alpha, aspectName, on ? @"" : @" · 已关闭"];
 
@@ -180,18 +180,40 @@
     return _specifiers;
 }
 
+/// PSListController 的表格属性叫 table；tableView 在这里是未实现的 selector，直接发过去会崩。
+- (UITableView *)jbTable {
+    @try {
+        id t = [self valueForKey:@"table"];
+        if ([t isKindOfClass:[UITableView class]]) return (UITableView *)t;
+    } @catch (NSException *e) {
+        (void)e;
+    }
+    for (UIView *v in self.view.subviews) {
+        if ([v isKindOfClass:[UITableView class]]) return (UITableView *)v;
+    }
+    return nil;
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.tableView.separatorColor = [UIColor colorWithWhite:0.85 alpha:1.0];
-    [[self tableView] setSectionIndexBackgroundColor:[UIColor clearColor]];
-    [self installHeader];
+    @try {
+        UITableView *t = [self jbTable];
+        t.separatorColor = [UIColor colorWithWhite:0.85 alpha:1.0];
+        [self installHeader];
+    } @catch (NSException *e) {
+        NSLog(@"[JiboPiP] 设置页初始化异常：%@", e.reason);
+    }
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    [self reloadSpecifiers];
-    [self installHeader];
-    [self.jbHeader refresh];
+    @try {
+        [self reloadSpecifiers];
+        [self installHeader];
+        [self.jbHeader refresh];
+    } @catch (NSException *e) {
+        NSLog(@"[JiboPiP] 设置页刷新异常：%@", e.reason);
+    }
 }
 
 - (void)viewDidLayoutSubviews {
@@ -201,30 +223,38 @@
 
 - (void)installHeader {
     if (self.jbHeader) return;
-    CGFloat w = self.tableView.bounds.size.width;
+    UITableView *t = [self jbTable];
+    if (!t) return;
+    CGFloat w = t.bounds.size.width;
     if (w < 1.0) w = 375.0;
     JBHeaderView *h = [[JBHeaderView alloc] initWithFrame:CGRectMake(0, 0, w, 172.0)];
     self.jbHeader = h;
-    self.tableView.tableHeaderView = h;
+    t.tableHeaderView = h;
 }
 
 - (void)layoutHeader {
     JBHeaderView *h = self.jbHeader;
     if (!h) return;
-    CGFloat w = self.tableView.bounds.size.width;
+    UITableView *t = [self jbTable];
+    if (!t) return;
+    CGFloat w = t.bounds.size.width;
     if (w < 1.0) return;
     CGRect f = h.frame;
     if (fabs(f.size.width - w) < 0.5) return;
     f.size.width = w;
     h.frame = f;
-    self.tableView.tableHeaderView = h;   // 宽度变化后重新挂载才会重排
+    t.tableHeaderView = h;   // 宽度变化后重新挂载才会重排
     [h refresh];
 }
 
 /// 任意开关 / 滑杆变化后，顶部卡片跟着刷新，形成实时预览
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
     [super setPreferenceValue:value specifier:specifier];
-    [self.jbHeader refresh];
+    @try {
+        [self.jbHeader refresh];
+    } @catch (NSException *e) {
+        (void)e;
+    }
 }
 
 - (void)resetDefaults:(PSSpecifier *)spec {
