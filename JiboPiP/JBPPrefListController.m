@@ -2,29 +2,6 @@
 #import "JBPrefs.h"
 
 
-/// 全局偏好文件路径（红果进程就是从这儿读）
-static NSString *JBGlobalPrefsPath(void) {
-    NSString *domain = [NSString stringWithUTF8String:kJBSuiteName];
-    return [@"/var/mobile/Library/Preferences" stringByAppendingPathComponent:[domain stringByAppendingString:@".plist"]];
-}
-
-/// 设置进程里 CFPreferences 写全局域可能被沙盒吞掉，这里再补一次直接落盘
-static BOOL JBWriteGlobalPrefs(NSString *key, id value) {
-    if (key.length == 0) return NO;
-    @try {
-        NSString *path = JBGlobalPrefsPath();
-        NSMutableDictionary *dict = [NSMutableDictionary dictionaryWithContentsOfFile:path];
-        if (!dict) dict = [NSMutableDictionary dictionary];
-        if (value) dict[key] = value; else [dict removeObjectForKey:key];
-        BOOL ok = [dict writeToFile:path atomically:YES];
-        NSLog(@"[JiboPiP] 写全局偏好 %@ = %@ -> %@", key, value, ok ? @"成功" : @"失败");
-        return ok;
-    } @catch (NSException *e) {
-        NSLog(@"[JiboPiP] 写全局偏好异常：%@", e.reason);
-        return NO;
-    }
-}
-
 /// 发通知只用 CoreFoundation，避免额外动态库依赖导致设置进程加载 bundle 失败
 static void JBPostPrefsChanged(void) {
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
@@ -257,7 +234,6 @@ static void JBPostPrefsChanged(void) {
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     @try {
-        [self reloadSpecifiers];
         [self installHeader];
         [self.jbHeader refresh];
     } @catch (NSException *e) {
@@ -292,8 +268,8 @@ static void JBPostPrefsChanged(void) {
     if (fabs(f.size.width - w) < 0.5) return;
     f.size.width = w;
     h.frame = f;
-    t.tableHeaderView = h;   // 宽度变化后重新挂载才会重排
-    [h refresh];
+    h.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [h setNeedsLayout];
 }
 
 /// 任意开关 / 滑杆变化后：同步写一份到全局域（红果进程才读得到），再通知它重新加载
@@ -302,17 +278,12 @@ static void JBPostPrefsChanged(void) {
     @try {
         NSString *key = [specifier propertyForKey:@"key"];
         if (key.length > 0) {
-            CFStringRef domain = (__bridge CFStringRef)[NSString stringWithUTF8String:kJBSuiteName];
-            CFPreferencesSetValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)value,
-                                  domain, kCFPreferencesAnyUser, kCFPreferencesAnyHost);
-            CFPreferencesAppSynchronize(domain);
-            JBWriteGlobalPrefs(key, value);
-            JBPostPrefsChanged();
+            JBPostPrefsChanged();      // 只发通知，写入交给 PSListController 的标准流程
+            NSLog(@"[JiboPiP] 设置变更 %@ = %@", key, value);
         }
         [JBPrefs invalidate];
-        [self.jbHeader refresh];
     } @catch (NSException *e) {
-        (void)e;
+        NSLog(@"[JiboPiP] 设置写入异常：%@", e.reason);
     }
 }
 
@@ -323,52 +294,12 @@ static void JBPostPrefsChanged(void) {
         [defs removeObjectForKey:key];
     }
     [defs synchronize];
-
-    // 全局域也清一遍，否则红果进程里还是旧设置
-    @try {
-        CFStringRef domain = (__bridge CFStringRef)[NSString stringWithUTF8String:kJBSuiteName];
-        CFArrayRef keys = CFPreferencesCopyKeyList(domain, kCFPreferencesAnyUser, kCFPreferencesAnyHost);
-        if (keys) {
-            for (NSString *k in (__bridge NSArray *)keys) {
-                CFPreferencesSetValue((__bridge CFStringRef)k, NULL, domain, kCFPreferencesAnyUser, kCFPreferencesAnyHost);
-                JBWriteGlobalPrefs(k, nil);
-            }
-            CFRelease(keys);
-        }
-        CFPreferencesAppSynchronize(domain);
-    } @catch (NSException *e) {
-        (void)e;
-    }
-    JBPostPrefsChanged();
     [JBPrefs invalidate];
-
-    [self reloadSpecifiers];
+    JBPostPrefsChanged();
+    NSLog(@"[JiboPiP] 已恢复默认 %lu 项", (unsigned long)dict.count);
     [self.jbHeader refresh];
-
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"已恢复默认"
-                                                                message:@"设置已重置，重新打开红果生效。"
-                                                         preferredStyle:UIAlertControllerStyleAlert];
-    [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:ac animated:YES completion:nil];
 }
 
-- (void)showGuide {
-    NSString *msg = @"1. 打开红果任意剧集，播放后屏幕边缘会出现「红果」小球。\n"
-                     "2. 点一下小球 = 立刻开小窗；再点一下 = 收回全屏。\n"
-                     "3. 小球可以拖动，松手自动贴边，位置会记住。\n"
-                     "4. 小窗开出来以后，双指捏合可以直接缩放窗口大小（系统自带）。\n"
-                     @"5. 小窗比例想固定成横条，在「小窗比例」里选 16:9。\n\n"
-                     "日志位置：红果沙盒 Documents/JiboPiP.log，反馈问题时连同机型与系统版本一起发出。";
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"使用说明"
-                                                                message:msg
-                                                         preferredStyle:UIAlertControllerStyleAlert];
-    [ac addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:ac animated:YES completion:nil];
-}
-
-#pragma mark - 赞助 / 交流群
-
-/// 弹出赞助面板：半透明蒙层 + 圆角卡片 + 收款码
 - (void)showSponsor {
     UIViewController *vc = [[UIViewController alloc] init];
     vc.modalPresentationStyle = UIModalPresentationOverFullScreen;
