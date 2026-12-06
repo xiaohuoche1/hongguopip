@@ -19,6 +19,10 @@ const char *kJBDoubleTap        = "JBDoubleTap";
 const char *kJBShowRing         = "JBShowRing";
 const char *kJBLogEnabled       = "JBLogEnabled";
 
+const char *kJBQuietMode        = "JBQuietMode";
+const char *kJBWindowMode       = "JBWindowMode";
+const char *kJBWinRect          = "JBWinRect";
+
 const char *kJBTheme            = "JBTheme";
 const char *kJBBallText         = "JBBallText";
 const char *kJBIdleFade         = "JBIdleFade";

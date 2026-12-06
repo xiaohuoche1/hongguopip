@@ -35,6 +35,13 @@ extern const char *kJBShowRing;
 /// 写诊断日志（bool）
 extern const char *kJBLogEnabled;
 
+/// 安静模式：关掉一切自动化动作，只保留手动点击（bool）
+extern const char *kJBQuietMode;
+/// 小窗模式（int：0 = 系统画中画，1 = 自建悬浮窗）
+extern const char *kJBWindowMode;
+/// 自建悬浮窗的位置与尺寸（"x,y,w,h"，按屏幕归一化）
+extern const char *kJBWinRect;
+
 /// 悬浮球配色（int：0 = 红，1 = 墨黑，2 = 纯白）
 extern const char *kJBTheme;
 /// 悬浮球文字（string，默认「红果」）

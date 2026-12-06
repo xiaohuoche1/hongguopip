@@ -165,7 +165,7 @@ static void JBStartPipRetry(NSInteger left) {
         JBBallFailFeedback();
         return;
     }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.55 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         JBStartPipRetry(left - 1);
     });
@@ -197,7 +197,7 @@ static void JBTogglePip(void) {
         JBStopPip();
         return;
     }
-    JBStartPipRetry(4);         // 切换 / 只开
+    JBStartPipRetry(3);         // 切换 / 只开
 }
 
 #pragma mark - 小窗比例与尺寸
@@ -516,6 +516,11 @@ static UIView *JBFindViewForKeywords(UIView *v, NSArray<NSString *> *keywords, N
 }
 
 static BOOL JBJumpEpisode(NSInteger delta) {
+    static CFTimeInterval lastJump = 0;
+    if (CACurrentMediaTime() - lastJump < 3.0) {
+        JBLog(@"切换剧集过于频繁，已忽略");
+        return NO;
+    }
     NSArray<NSString *> *keys = (delta > 0)
         ? @[@"下一集", @"下集", @"下一话"]
         : @[@"上一集", @"上集", @"上一话"];
@@ -532,6 +537,7 @@ static BOOL JBJumpEpisode(NSInteger delta) {
             if ([p isKindOfClass:[UIControl class]]) {
                 @try {
                     [(UIControl *)p sendActionsForControlEvents:UIControlEventTouchUpInside];
+                    lastJump = CACurrentMediaTime();
                     JBLog(@"切换剧集：命中控件 %@（delta=%ld）", NSStringFromClass([p class]), (long)delta);
                     return YES;
                 } @catch (NSException *e) {
@@ -960,7 +966,7 @@ static void JBBallFlashText(NSString *text) {
     [ac addAction:[UIAlertAction actionWithTitle:(running ? @"关掉小窗" : @"开小窗")
                                            style:UIAlertActionStyleDefault
                                          handler:^(UIAlertAction *a) {
-        if (running) JBStopPip(); else JBStartPipRetry(4);
+        if (running) JBStopPip(); else JBStartPipRetry(3);
     }]];
 
     [ac addAction:[UIAlertAction actionWithTitle:@"下一集"
@@ -1043,11 +1049,13 @@ static void JBBallFlashText(NSString *text) {
 #pragma mark 播放进度
 
 static __weak AVPlayerItem *gSkipItem = nil;
+static NSString *gSkipKey = nil;
 static BOOL gSkippedIntro = NO;
 static BOOL gSkippedOutro = NO;
 
 /// 自动跳片头 / 片尾：每集只跳一次，手动拖回去不会被强行拉走
 - (void)autoSkipTick {
+    if ([JBPrefs boolKey:kJBQuietMode default:NO]) return;
     double intro = [JBPrefs doubleKey:kJBSkipIntro default:0.0];
     double outro = [JBPrefs doubleKey:kJBSkipOutro default:0.0];
     if (intro < 0.5 && outro < 0.5) return;
@@ -1056,8 +1064,11 @@ static BOOL gSkippedOutro = NO;
     AVPlayerItem *item = p.currentItem;
     if (!p || !item) return;
 
-    if (item != gSkipItem) {
+    double durForKey = CMTimeGetSeconds(item.duration);
+    NSString *key = [NSString stringWithFormat:@"%@|%.0f", (JBFindEpisodeInfo() ?: @"?"), isfinite(durForKey) ? durForKey : 0.0];
+    if (item != gSkipItem || ![key isEqualToString:(gSkipKey ?: @"")]) {
         gSkipItem = item;
+        gSkipKey = key;
         gSkippedIntro = NO;
         gSkippedOutro = NO;
     }
@@ -1281,6 +1292,7 @@ static BOOL gSkippedOutro = NO;
 
 /// 退到后台自动开小窗（可选，默认关）
 - (void)onResignActive {
+    if ([JBPrefs boolKey:kJBQuietMode default:NO]) return;
     if (![JBPrefs boolKey:kJBAutoOnBackground default:NO]) return;
     if (gPipActive) return;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)),
