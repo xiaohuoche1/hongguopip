@@ -182,6 +182,64 @@ static void JBStopPip(void) {
     }
 }
 
+
+#pragma mark - 系统画中画窗口定位（尽力而为，失败不影响功能）
+
+/// PiP 会话由 SpringBoard 托管，但 App 进程里能看到它的 PGHostedWindow（level -1e7）
+static UIWindow *JBFindPipHostedWindow(void) {
+    UIWindow *fallback = nil;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        NSString *cn = NSStringFromClass([w class]);
+        if ([cn isEqualToString:@"PGHostedWindow"]) return w;
+        if ([cn containsString:@"PictureInPicture"] || [cn containsString:@"HostedWindow"]) fallback = w;
+    }
+    return fallback;
+}
+
+static BOOL JBReadSavedRect(CGRect *out, NSString **raw) {
+    NSString *saved = [JBPrefs stringKey:kJBWinRect default:@""];
+    if (raw) *raw = saved;
+    if (saved.length == 0) return NO;
+    NSArray *parts = [saved componentsSeparatedByString:@","];
+    if (parts.count != 4) return NO;
+    CGRect sb = [UIScreen mainScreen].bounds;
+    CGRect r = CGRectMake([parts[0] doubleValue] * sb.size.width,
+                          [parts[1] doubleValue] * sb.size.height,
+                          [parts[2] doubleValue] * sb.size.width,
+                          [parts[3] doubleValue] * sb.size.height);
+    if (r.size.width < 40.0 || r.size.height < 40.0) return NO;
+    if (out) *out = r;
+    return YES;
+}
+
+/// 把系统画中画窗口挪到用户上次停的位置（做得到就做，做不到只记日志）
+static void JBRepositionPipWindow(NSString *why) {
+    UIWindow *w = JBFindPipHostedWindow();
+    if (!w) {
+        NSMutableArray *names = [NSMutableArray array];
+        for (UIWindow *x in [UIApplication sharedApplication].windows) {
+            [names addObject:[NSString stringWithFormat:@"%@(%.0f)", NSStringFromClass([x class]), x.windowLevel]];
+        }
+        JBLog(@"PiP 定位[%@]：没找到托管窗口，现有窗口 %@", why, [names componentsJoinedByString:@","]);
+        return;
+    }
+    CGRect sb = [UIScreen mainScreen].bounds;
+    CGRect saved;
+    if (!JBReadSavedRect(&saved, NULL)) {
+        JBLog(@"PiP 定位[%@]：还没有保存位置，跳过（窗口 %@）", why, NSStringFromCGRect(w.frame));
+        return;
+    }
+    CGPoint wantCenter = CGPointMake(CGRectGetMidX(saved), CGRectGetMidY(saved));
+    CGRect f = w.frame;
+    CGRect target = CGRectMake(wantCenter.x - f.size.width * 0.5,
+                               wantCenter.y - f.size.height * 0.5,
+                               f.size.width, f.size.height);
+    target.origin.x = MAX(8.0, MIN(sb.size.width - f.size.width - 8.0, target.origin.x));
+    target.origin.y = MAX(sb.size.height * 0.10, MIN(sb.size.height - f.size.height - 60.0, target.origin.y));
+    w.frame = target;
+    JBLog(@"PiP 定位[%@]：%@ -> %@", why, NSStringFromCGRect(f), NSStringFromCGRect(w.frame));
+}
+
 /// 悬浮球点击入口
 static void JBTogglePip(void) {
     AVPictureInPictureController *c = JBFindPip();
@@ -1514,7 +1572,7 @@ static __weak JBFloatController *gFloatCtrl = nil;
     }
     CGFloat w = sb.size.width * 0.62;
     CGFloat h = w * 9.0 / 16.0;
-    return CGRectMake((sb.size.width - w) * 0.5, sb.size.height * 0.22, w, h);
+    return CGRectMake((sb.size.width - w) * 0.5, (sb.size.height - h) * 0.5 - 40.0, w, h);
 }
 
 - (void)savePanelFrame {
@@ -1581,6 +1639,17 @@ static __weak JBFloatController *gFloatCtrl = nil;
     self.titleLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold];
     self.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [top addSubview:self.titleLabel];
+
+    UILabel *badge = [[UILabel alloc] initWithFrame:CGRectZero];
+    badge.text = @"自建";
+    badge.textColor = [UIColor whiteColor];
+    badge.font = [UIFont systemFontOfSize:9.0 weight:UIFontWeightBold];
+    badge.textAlignment = NSTextAlignmentCenter;
+    badge.backgroundColor = [UIColor colorWithRed:1.00 green:0.26 blue:0.22 alpha:0.92];
+    badge.layer.cornerRadius = 4.0;
+    badge.layer.masksToBounds = YES;
+    badge.tag = 9922;
+    [top addSubview:badge];
 
     self.epLabel = [[UILabel alloc] initWithFrame:CGRectZero];
     self.epLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.82];
@@ -1658,6 +1727,9 @@ static __weak JBFloatController *gFloatCtrl = nil;
 
     CGFloat pad = 8.0;
     CGFloat titleW = MAX(40.0, b.size.width - pad * 2 - 30.0);
+    UILabel *badge = (UILabel *)[self.topBar viewWithTag:9922];
+    CGFloat badgeW = 26.0;
+    badge.frame = CGRectMake(b.size.width - pad - badgeW - 26.0, 8.0, badgeW, 13.0);
     self.titleLabel.frame = CGRectMake(pad, 3.0, titleW, 15.0);
     self.epLabel.frame = CGRectMake(pad, 16.5, titleW, 12.0);
 
@@ -1834,6 +1906,10 @@ static void JBToggleFloat(void) {
 
 - (void)startPictureInPicture {
     gPipActive = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ JBRepositionPipWindow(@"出现后"); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.10 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ JBRepositionPipWindow(@"稳定后"); });
     JBLog(@"--- 小窗开始 ---");
     JBBallSetActive(YES);
     %orig;
