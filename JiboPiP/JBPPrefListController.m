@@ -1,6 +1,30 @@
 #import "JBPPrefListController.h"
 #import "JBPrefs.h"
 
+
+/// 全局偏好文件路径（红果进程就是从这儿读）
+static NSString *JBGlobalPrefsPath(void) {
+    NSString *domain = [NSString stringWithUTF8String:kJBSuiteName];
+    return [@"/var/mobile/Library/Preferences" stringByAppendingPathComponent:[domain stringByAppendingString:@".plist"]];
+}
+
+/// 设置进程里 CFPreferences 写全局域可能被沙盒吞掉，这里再补一次直接落盘
+static BOOL JBWriteGlobalPrefs(NSString *key, id value) {
+    if (key.length == 0) return NO;
+    @try {
+        NSString *path = JBGlobalPrefsPath();
+        NSMutableDictionary *dict = [NSMutableDictionary dictionaryWithContentsOfFile:path];
+        if (!dict) dict = [NSMutableDictionary dictionary];
+        if (value) dict[key] = value; else [dict removeObjectForKey:key];
+        BOOL ok = [dict writeToFile:path atomically:YES];
+        NSLog(@"[JiboPiP] 写全局偏好 %@ = %@ -> %@", key, value, ok ? @"成功" : @"失败");
+        return ok;
+    } @catch (NSException *e) {
+        NSLog(@"[JiboPiP] 写全局偏好异常：%@", e.reason);
+        return NO;
+    }
+}
+
 /// 发通知只用 CoreFoundation，避免额外动态库依赖导致设置进程加载 bundle 失败
 static void JBPostPrefsChanged(void) {
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
@@ -282,6 +306,7 @@ static void JBPostPrefsChanged(void) {
             CFPreferencesSetValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)value,
                                   domain, kCFPreferencesAnyUser, kCFPreferencesAnyHost);
             CFPreferencesAppSynchronize(domain);
+            JBWriteGlobalPrefs(key, value);
             JBPostPrefsChanged();
         }
         [JBPrefs invalidate];
@@ -306,6 +331,7 @@ static void JBPostPrefsChanged(void) {
         if (keys) {
             for (NSString *k in (__bridge NSArray *)keys) {
                 CFPreferencesSetValue((__bridge CFStringRef)k, NULL, domain, kCFPreferencesAnyUser, kCFPreferencesAnyHost);
+                JBWriteGlobalPrefs(k, nil);
             }
             CFRelease(keys);
         }

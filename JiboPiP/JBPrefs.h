@@ -76,6 +76,8 @@ extern const char *kJBSkipOutro;
 + (NSDictionary *)snapshot;
 /// 清掉进程内缓存（收到设置变更通知后调用）
 + (void)invalidate;
+/// 最近一次读取的诊断描述（各来源命中情况）
++ (NSString *)diag;
 
 + (BOOL)boolKey:(const char *)key default:(BOOL)def;
 + (NSInteger)intKey:(const char *)key default:(NSInteger)def;

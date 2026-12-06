@@ -925,7 +925,9 @@ static void JBBallFlashText(NSString *text) {
         }];
     }];
 
-    if ([JBPrefs intKey:kJBWindowMode default:0] == 1) {
+    NSInteger wm = [JBPrefs intKey:kJBWindowMode default:0];
+    JBLog(@"点击悬浮球：小窗方式 = %ld（0=系统 1=自建）", (long)wm);
+    if (wm == 1) {
         JBToggleFloat();
         return;
     }
@@ -1874,6 +1876,21 @@ static void JBRegisterPrefsObserver(void) {
 
         JBInstallAspectHooks();
         JBRegisterPrefsObserver();
+
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [JBPrefs invalidate];
+            NSDictionary *snap = [JBPrefs snapshot];
+            JBLog(@"偏好诊断：%@", [JBPrefs diag]);
+            JBLog(@"读到 %lu 个键：enabled=%@ showBall=%@ size=%.0f mode=%ld skipIn=%.0f quiet=%@",
+                  (unsigned long)snap.count,
+                  [JBPrefs boolKey:kJBEnabled default:YES] ? @"是" : @"否",
+                  [JBPrefs boolKey:kJBShowBall default:YES] ? @"是" : @"否",
+                  [JBPrefs doubleKey:kJBBallSize default:46.0],
+                  (long)[JBPrefs intKey:kJBWindowMode default:0],
+                  [JBPrefs doubleKey:kJBSkipIntro default:0.0],
+                  [JBPrefs boolKey:kJBQuietMode default:NO] ? @"是" : @"否");
+        });
 
         // 等 App 主窗口就绪再挂悬浮球
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),

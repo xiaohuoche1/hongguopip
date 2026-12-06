@@ -38,6 +38,7 @@ const char *kJBSkipIntro        = "JBSkipIntro";
 const char *kJBSkipOutro        = "JBSkipOutro";
 
 static NSDictionary *gSnapshot = nil;
+static NSString *gDiag = nil;
 static pthread_mutex_t gLock = PTHREAD_MUTEX_INITIALIZER;
 
 @implementation JBPrefs
@@ -73,29 +74,50 @@ static void JBMergePlist(NSMutableDictionary *dst, NSString *path) {
 
     NSString *domain = [NSString stringWithUTF8String:kJBSuiteName];
     NSMutableDictionary *m = [NSMutableDictionary dictionary];
+    NSMutableArray *notes = [NSMutableArray array];
 
-    // 1) CFPreferences 全局域：设置 App 写的就是这一份
-    @try {
-        CFStringRef d = (__bridge CFStringRef)domain;
-        CFArrayRef keys = CFPreferencesCopyKeyList(d, kCFPreferencesAnyUser, kCFPreferencesAnyHost);
-        if (keys) {
-            CFDictionaryRef dict = CFPreferencesCopyMultiple(keys, d, kCFPreferencesAnyUser, kCFPreferencesAnyHost);
-            if (dict) {
-                [m addEntriesFromDictionary:(__bridge NSDictionary *)dict];
-                CFRelease(dict);
+    // 1) CFPreferences 各种 user/host 组合
+    NSArray *users = @[(__bridge id)kCFPreferencesAnyUser, (__bridge id)kCFPreferencesCurrentUser];
+    NSArray *hosts = @[(__bridge id)kCFPreferencesAnyHost, (__bridge id)kCFPreferencesCurrentHost];
+    for (id u in users) {
+        for (id h in hosts) {
+            @try {
+                CFStringRef d = (__bridge CFStringRef)domain;
+                CFArrayRef keys = CFPreferencesCopyKeyList(d, (__bridge CFStringRef)u, (__bridge CFStringRef)h);
+                if (!keys) continue;
+                CFDictionaryRef dict = CFPreferencesCopyMultiple(keys, d, (__bridge CFStringRef)u, (__bridge CFStringRef)h);
+                if (dict) {
+                    NSDictionary *nd = (__bridge NSDictionary *)dict;
+                    [notes addObject:[NSString stringWithFormat:@"cf(%@/%@)=%lu", u == (__bridge id)kCFPreferencesAnyUser ? @"anyUser" : @"curUser",
+                                      h == (__bridge id)kCFPreferencesAnyHost ? @"anyHost" : @"curHost", (unsigned long)nd.count]];
+                    for (NSString *k in nd) {
+                        if (!m[k]) m[k] = nd[k];
+                    }
+                    CFRelease(dict);
+                }
+                CFRelease(keys);
+            } @catch (NSException *e) {
+                (void)e;
             }
-            CFRelease(keys);
         }
-    } @catch (NSException *e) {
-        (void)e;
     }
 
-    // 2) plist 直读：路径按越狱形态都给一遍
-    JBMergePlist(m, [@"/var/mobile/Library/Preferences" stringByAppendingPathComponent:[domain stringByAppendingString:@".plist"]]);
-    JBMergePlist(m, [@"/private/var/mobile/Library/Preferences" stringByAppendingPathComponent:[domain stringByAppendingString:@".plist"]]);
-    JBMergePlist(m, [@"/var/jb/var/mobile/Library/Preferences" stringByAppendingPathComponent:[domain stringByAppendingString:@".plist"]]);
+    // 2) plist 直读（各种越狱形态的路径都试）
+    NSArray *dirs = @[@"/var/mobile/Library/Preferences",
+                      @"/private/var/mobile/Library/Preferences",
+                      @"/var/jb/var/mobile/Library/Preferences"];
+    for (NSString *dir in dirs) {
+        NSString *path = [dir stringByAppendingPathComponent:[domain stringByAppendingString:@".plist"]];
+        BOOL exists = [[NSFileManager defaultManager] fileExistsAtPath:path];
+        NSMutableDictionary *tmp = [NSMutableDictionary dictionary];
+        JBMergePlist(tmp, path);
+        [notes addObject:[NSString stringWithFormat:@"file(%@)=%@/%lu", dir, exists ? @"有" : @"无", (unsigned long)tmp.count]];
+        for (NSString *k in tmp) {
+            if (!m[k]) m[k] = tmp[k];
+        }
+    }
 
-    // 3) 本进程 suite 兜底（App 自己写进去的本地状态在这里）
+    // 3) 本进程 suite 兜底
     @try {
         NSDictionary *suite = [[[NSUserDefaults alloc] initWithSuiteName:domain] dictionaryRepresentation];
         if ([suite isKindOfClass:[NSDictionary class]]) {
@@ -109,9 +131,14 @@ static void JBMergePlist(NSMutableDictionary *dst, NSString *path) {
 
     pthread_mutex_lock(&gLock);
     gSnapshot = [m copy];
+    gDiag = [notes componentsJoinedByString:@" "];
     NSDictionary *result = gSnapshot;
     pthread_mutex_unlock(&gLock);
     return result;
+}
+
++ (NSString *)diag {
+    return gDiag ?: @"(尚未读取)";
 }
 
 + (void)invalidate {
