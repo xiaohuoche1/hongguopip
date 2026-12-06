@@ -31,6 +31,10 @@ static void JBTogglePip(void);
 static void JBBallFailFeedback(void);
 static void JBBallFlashText(NSString *text);
 static BOOL JBToggleFloat(void);
+static void JBApplyFloatSize(NSInteger preset);
+static void JBToggleFloatFill(void);
+static AVPlayer *JBFindAnyPlayer(void);
+static void JBHideFloatWindow(void);
 
 #pragma mark - 日志
 
@@ -1069,6 +1073,14 @@ static void JBBallFlashText(NSString *text) {
     self.menuOverlay = nil;
 }
 
+static const void *kJBMenuRowHandler = &kJBMenuRowHandler;
+
+- (void)jbMenuRowTapped:(UIControl *)row {
+    void (^handler)(void) = objc_getAssociatedObject(row, kJBMenuRowHandler);
+    [self dismissMenu];
+    if (handler) handler();
+}
+
 - (void)showMenu {
     if (self.menuOverlay) { [self dismissMenu]; return; }
     if (!self.win) { JBLog(@"长按：悬浮球窗口不存在"); return; }
@@ -1076,35 +1088,95 @@ static void JBBallFlashText(NSString *text) {
     CGRect sb = self.win.bounds;
     if (sb.size.width < 100.0 || sb.size.height < 100.0) sb = [UIScreen mainScreen].bounds;
 
-    // 半透明遮罩：点空白处关闭
     UIControl *ov = [[UIControl alloc] initWithFrame:sb];
     ov.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.35];
     [ov addTarget:self action:@selector(dismissMenu) forControlEvents:UIControlEventTouchUpInside];
-    [self.win addSubview:ov];          // 直接挂到球窗口上，盖住球，避免被 rootVC 层级挡住
+    [self.win addSubview:ov];
     self.menuOverlay = ov;
 
-    CGFloat cardW = MIN(290.0, sb.size.width - 56.0);
+    CGFloat cardW = MIN(300.0, sb.size.width - 56.0);
+    CGFloat rowH = 44.0;
 
-    // 先算行数
     BOOL running = gPipActive;
-    AVPlayer *p = JBFindPlayer();
+    AVPlayer *p = JBFindAnyPlayer();
     NSInteger curMode = JBEffectiveWindowMode();
-    BOOL hasOverride = ([[JBPrefs defaults] objectForKey:@"JBWinModeOverride"] != nil);
+    NSUserDefaults *d = [JBPrefs defaults];
+    BOOL hasOverride = ([d objectForKey:@"JBWinModeOverride"] != nil);
+    BOOL fill = [d objectForKey:@"JBWinFill"] ? [d boolForKey:@"JBWinFill"] : NO;
+    NSInteger sizePreset = [d objectForKey:@"JBWinSize"] ? [d integerForKey:@"JBWinSize"] : 1;
 
     NSMutableArray *titles = [NSMutableArray array];
-    [titles addObject:(running ? @"关掉小窗" : @"开小窗")];
-    [titles addObject:@"上一集"];
-    [titles addObject:@"下一集"];
-    if (p) [titles addObject:(p.muted ? @"取消静音" : @"静音")];
-    if (p) [titles addObject:[NSString stringWithFormat:@"倍速 %.1f×", (double)p.rate]];
-    [titles addObject:(curMode == 1 ? @"小窗方式：自建窗（可点切换）" : @"小窗方式：系统画中画（可点切换）")];
-    if (hasOverride) [titles addObject:@"小窗方式：改回跟随设置"];
-    [titles addObject:@"悬浮球归位"];
-    [titles addObject:@"取消"];
+    NSMutableArray *handlers = [NSMutableArray array];
+    __weak JBBallController *weakSelf = self;
 
-    CGFloat rowH = 46.0;
+    void (^add)(NSString *, void (^)(void)) = ^(NSString *title, void (^h)(void)) {
+        [titles addObject:title];
+        [handlers addObject:[h copy]];
+    };
+
+    add(running ? @"关掉小窗" : @"打开小窗", ^{
+        JBBallController *ss = weakSelf;
+        if (running) { JBStopPip(); JBHideFloatWindow(); return; }
+        if (curMode == 1) { if (JBToggleFloat()) return; }
+        JBStartPipRetry(3);
+        (void)ss;
+    });
+    add(@"上一集", ^{
+        BOOL ok = JBJumpEpisode(-1);
+        JBBallFlashText(ok ? @"上一集" : @"没找到");
+    });
+    add(@"下一集", ^{
+        BOOL ok = JBJumpEpisode(1);
+        JBBallFlashText(ok ? @"下一集" : @"没找到");
+    });
+    if (p) {
+        add(p.muted ? @"取消静音" : @"静音", ^{
+            AVPlayer *pp = JBFindAnyPlayer();
+            if (!pp) return;
+            pp.muted = !pp.muted;
+            JBSaveMute(pp.muted);
+            JBBallFlashText(pp.muted ? @"静音" : @"有声");
+        });
+        add([NSString stringWithFormat:@"倍速 %.1f×（点击切换）", (double)p.rate], ^{
+            AVPlayer *pp = JBFindAnyPlayer();
+            double r = pp ? (double)pp.rate : 1.0;
+            double next = (r < 1.2) ? 1.5 : (r < 1.7 ? 2.0 : 1.0);
+            JBApplyRate(next);
+            JBBallFlashText([NSString stringWithFormat:@"%.1f×", next]);
+        });
+    }
+    add(fill ? @"画面：铺满（点击改适应）" : @"画面：适应（点击改铺满）", ^{
+        JBToggleFloatFill();
+        JBBallFlashText(fill ? @"改为适应" : @"改为铺满");
+    });
+    add([NSString stringWithFormat:@"窗口大小：%@（点击切换）", sizePreset == 0 ? @"小" : (sizePreset == 1 ? @"中" : @"大")], ^{
+        NSInteger next = (sizePreset + 1) % 3;
+        NSUserDefaults *dd = [JBPrefs defaults];
+        [dd setInteger:next forKey:@"JBWinSize"];
+        [dd synchronize];
+        JBApplyFloatSize(next);
+        JBBallFlashText(next == 0 ? @"小窗" : (next == 1 ? @"中窗" : @"大窗"));
+    });
+    add(curMode == 1 ? @"小窗方式：自建窗（点击改系统）" : @"小窗方式：系统画中画（点击改自建）", ^{
+        NSInteger nv = (curMode == 1) ? 0 : 1;
+        JBSetWindowModeOverride(nv);
+        JBBallFlashText(nv == 1 ? @"自建窗" : @"系统画中画");
+    });
+    if (hasOverride) {
+        add(@"小窗方式：改回跟随设置", ^{
+            NSUserDefaults *dd = [JBPrefs defaults];
+            [dd removeObjectForKey:@"JBWinModeOverride"];
+            [dd synchronize];
+            JBBallFlashText(@"跟随设置");
+        });
+    }
+    add(@"悬浮球归位", ^{
+        JBBallController *ss = weakSelf;
+        [ss resetPosition];
+    });
+    add(@"取消", ^{});
+
     CGFloat cardH = rowH * titles.count + 16.0;
-
     UIView *card = [[UIView alloc] initWithFrame:CGRectMake((sb.size.width - cardW) * 0.5,
                                                             (sb.size.height - cardH) * 0.5,
                                                             cardW, cardH)];
@@ -1113,20 +1185,18 @@ static void JBBallFlashText(NSString *text) {
     card.layer.masksToBounds = YES;
     [ov addSubview:card];
 
-    __weak JBBallController *weakSelf = self;
-    __block CGFloat y = 8.0;
-
+    CGFloat y = 8.0;
     for (NSUInteger i = 0; i < titles.count; i++) {
         NSString *title = titles[i];
         BOOL isCancel = [title isEqualToString:@"取消"];
         UIControl *row = [[UIControl alloc] initWithFrame:CGRectMake(0, y, cardW, rowH)];
-        row.tag = 9500 + (NSInteger)i;
-        [row addTarget:self action:@selector(menuRowTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [row addTarget:self action:@selector(jbMenuRowTapped:) forControlEvents:UIControlEventTouchUpInside];
+        objc_setAssociatedObject(row, kJBMenuRowHandler, handlers[i], OBJC_ASSOCIATION_COPY_NONATOMIC);
         [card addSubview:row];
 
         UILabel *lab = [[UILabel alloc] initWithFrame:CGRectMake(18.0, 0, cardW - 36.0, rowH)];
         lab.text = title;
-        lab.font = [UIFont systemFontOfSize:15.0 weight:isCancel ? UIFontWeightRegular : UIFontWeightMedium];
+        lab.font = [UIFont systemFontOfSize:14.5 weight:isCancel ? UIFontWeightRegular : UIFontWeightMedium];
         lab.textColor = isCancel ? [UIColor colorWithWhite:1.0 alpha:0.55] : [UIColor whiteColor];
         lab.userInteractionEnabled = NO;
         [row addSubview:lab];
@@ -1138,69 +1208,7 @@ static void JBBallFlashText(NSString *text) {
         }
         y += rowH;
     }
-    (void)weakSelf;
-    JBLog(@"长按：弹出菜单（%lu 项）", (unsigned long)titles.count);
-}
-
-- (void)menuRowTapped:(UIControl *)row {
-    NSInteger idx = row.tag - 9500;
-    [self dismissMenu];
-
-    BOOL running = gPipActive;
-    AVPlayer *p = JBFindPlayer();
-    NSInteger curMode = JBEffectiveWindowMode();
-    BOOL hasOverride = ([[JBPrefs defaults] objectForKey:@"JBWinModeOverride"] != nil);
-
-    NSInteger n = idx;
-    NSInteger i = 0;
-
-    if (n == i++) {                                   // 开 / 关
-        if (running) { JBStopPip(); return; }
-        if (curMode == 1 && JBToggleFloat()) return;
-        JBStartPipRetry(3);
-        return;
-    }
-    if (n == i++) {                                   // 上一集
-        BOOL ok = JBJumpEpisode(-1);
-        [self.ball flashText:(ok ? @"上一集" : @"没找到")];
-        return;
-    }
-    if (n == i++) {                                   // 下一集
-        BOOL ok = JBJumpEpisode(1);
-        [self.ball flashText:(ok ? @"下一集" : @"没找到")];
-        return;
-    }
-    if (p && n == i++) {                              // 静音
-        p.muted = !p.muted;
-        JBSaveMute(p.muted);
-        [self.ball flashText:(p.muted ? @"静音" : @"有声")];
-        return;
-    }
-    if (p && n == i++) {                              // 倍速
-        double r = (double)p.rate;
-        double next = (r < 1.2) ? 1.5 : (r < 1.7 ? 2.0 : 1.0);
-        JBApplyRate(next);
-        [self.ball flashText:[NSString stringWithFormat:@"%.1f×", next]];
-        return;
-    }
-    if (n == i++) {                                   // 小窗方式切换
-        NSInteger nv = (curMode == 1) ? 0 : 1;
-        JBSetWindowModeOverride(nv);
-        [self.ball flashText:(nv == 1 ? @"自建窗" : @"系统画中画")];
-        return;
-    }
-    if (hasOverride && n == i++) {                    // 跟随设置
-        NSUserDefaults *d = [JBPrefs defaults];
-        [d removeObjectForKey:@"JBWinModeOverride"];
-        [d synchronize];
-        [self.ball flashText:@"跟随设置"];
-        return;
-    }
-    if (n == i++) {                                   // 归位
-        [self resetPosition];
-        return;
-    }
-    // 取消：什么都不做
+    JBLog(@"长按：菜单 %lu 项", (unsigned long)titles.count);
 }
 
 #pragma mark 播放进度
@@ -1535,9 +1543,23 @@ static AVPlayerLayer *JBFindPlayerLayerInLayer(CALayer *l, NSInteger depth) {
 
 static AVPlayerLayer *JBFindAppPlayerLayer(void) {
     for (UIWindow *w in [UIApplication sharedApplication].windows) {
-        if (w.windowLevel >= UIWindowLevelAlert) continue;
+        if (w.windowLevel >= UIWindowLevelAlert + 600.0) continue;   // 只跳过我们自己的浮层
         AVPlayerLayer *p = JBFindPlayerLayerInLayer(w.layer, 0);
         if (p) return p;
+    }
+    return nil;
+}
+
+/// 能拿到的任一个播放器：先 KVC/控制器链，再layer，最后兜底全窗口
+static AVPlayer *JBFindAnyPlayer(void) {
+    AVPlayer *p = JBFindPlayer();
+    if (p) return p;
+    AVPlayerLayer *pl = JBFindAppPlayerLayer();
+    if (pl.player) return pl.player;
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (w.windowLevel >= UIWindowLevelAlert + 600.0) continue;
+        AVPlayerLayer *x = JBFindPlayerLayerInLayer(w.layer, 0);
+        if (x.player) return x.player;
     }
     return nil;
 }
@@ -1592,6 +1614,8 @@ static void JBHideAppVideo(BOOL hide) {
 - (void)toggle;
 - (BOOL)show;
 - (void)hide;
+- (void)applyVideoGravity;
+- (void)applySizePreset:(NSInteger)preset;
 - (void)tick;
 @end
 
@@ -1672,7 +1696,7 @@ static __weak JBFloatController *gFloatCtrl = nil;
     ((JBFloatRootView *)root.view).panel = nil;
 
     UIView *panel = [[UIView alloc] initWithFrame:[self initialPanelFrame]];
-    panel.backgroundColor = [UIColor blackColor];
+    panel.backgroundColor = [UIColor clearColor];
     panel.layer.cornerRadius = 12.0;
     panel.layer.masksToBounds = YES;
     panel.layer.borderWidth = 1.0;
@@ -1825,17 +1849,62 @@ static __weak JBFloatController *gFloatCtrl = nil;
     [[self.handle viewWithTag:9911] setFrame:self.handle.bounds];
 }
 
-- (BOOL)show {
+- (void)applySizePreset:(NSInteger)preset {
+    CGRect sb = [UIScreen mainScreen].bounds;
+    CGFloat ratio = (preset == 0) ? 0.45 : (preset == 1 ? 0.68 : 0.90);
+    CGRect f = self.panel.frame;
+    CGFloat aspect = (f.size.height > 1.0) ? (f.size.width / f.size.height) : (16.0 / 9.0);
+    CGFloat w = sb.size.width * ratio;
+    CGFloat h = w / aspect;
+    CGPoint c = self.panel.center;
+    self.panel.frame = CGRectMake(c.x - w * 0.5, c.y - h * 0.5, w, h);
+    [self layoutPanel];
+    [self savePanelFrame];
+    JBLog(@"小窗尺寸：%@ %.0fx%.0f", preset == 0 ? @"小" : (preset == 1 ? @"中" : @"大"), w, h);
+}
+
+- (void)applyVideoGravity {
+    NSUserDefaults *d = [JBPrefs defaults];
+    BOOL fill = [d objectForKey:@"JBWinFill"] ? [d boolForKey:@"JBWinFill"] : NO;
+    self.video.videoGravity = fill ? AVLayerVideoGravityResizeAspectFill : AVLayerVideoGravityResizeAspect;
+}
+
+/// 没保存过位置时，按视频真实比例算窗口，避免上下留黑边
+- (void)fitPanelToVideo:(AVPlayer *)p {
+    NSString *saved = [self savedRect];
+    CGRect sb = [UIScreen mainScreen].bounds;
+    if (saved.length > 0) {
+        CGRect f = [self initialPanelFrame];
+        self.panel.frame = f;
+        return;
+    }
+    CGSize ps = CGSizeZero;
+    AVPlayerItem *item = p.currentItem;
+    if (item) ps = item.presentationSize;
+    CGFloat aspect = (ps.width > 1.0 && ps.height > 1.0) ? (ps.width / ps.height) : (16.0 / 9.0);
+    CGFloat w = sb.size.width * 0.72;
+    CGFloat h = w / aspect;
+    if (h > sb.size.height * 0.72) { h = sb.size.height * 0.72; w = h * aspect; }
+    self.panel.frame = CGRectMake((sb.size.width - w) * 0.5, (sb.size.height - h) * 0.5 - 30.0, w, h);
+    JBLog(@"自建小窗：按片源 %.2f 比例算窗口 %.0fx%.0f", aspect, w, h);
+}
+
+- (void)showAttempt:(NSInteger)left {
     [self buildIfNeeded];
 
-    AVPlayerLayer *src = JBFindAppPlayerLayer();
-    AVPlayer *player = src.player ?: JBFindPlayer();
+    AVPlayer *player = JBFindAnyPlayer();
     if (!player) {
+        if (left > 0) {
+            JBLog(@"自建小窗：暂时没拿到播放器，%.1fs 后重试（剩 %ld）", 0.35, (long)left);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{ [self showAttempt:left - 1]; });
+            return;
+        }
         JBBallFlashText(@"没找到画面");
-        JBLog(@"自建小窗：既没找到 AVPlayerLayer 也没找到 AVPlayer");
-        return NO;
+        JBLog(@"自建小窗：重试用尽仍没拿到播放器，回退系统画中画");
+        JBStartPipRetry(2);
+        return;
     }
-    JBLog(@"自建小窗：player = %p（来源 %@）", player, src.player ? @"AVPlayerLayer" : @"JBFindPlayer");
 
     CGRect sb = [UIScreen mainScreen].bounds;
     self.win.frame = sb;
@@ -1843,6 +1912,8 @@ static __weak JBFloatController *gFloatCtrl = nil;
         self.win.rootViewController.view.frame = sb;
     }
     self.video.player = player;
+    [self applyVideoGravity];
+    [self fitPanelToVideo:player];
     self.win.hidden = NO;
     [self.win makeKeyAndVisible];
     self.visible = YES;
@@ -1853,8 +1924,12 @@ static __weak JBFloatController *gFloatCtrl = nil;
         self.timer = [NSTimer scheduledTimerWithTimeInterval:0.5 target:self selector:@selector(tick) userInfo:nil repeats:YES];
     }
     [self tick];
-    JBLog(@"自建小窗：已打开 panel=%@ window=%@ hidden=%d", NSStringFromCGRect(self.panel.frame),
-          NSStringFromCGRect(self.win.frame), (int)self.win.hidden);
+    JBLog(@"自建小窗：已打开 panel=%@ window=%@ 填充=%d", NSStringFromCGRect(self.panel.frame),
+          NSStringFromCGRect(self.win.frame), (int)(self.video.videoGravity == AVLayerVideoGravityResizeAspectFill));
+}
+
+- (BOOL)show {
+    [self showAttempt:3];        // 最多重试 3 次，期间播放器可能还没就绪
     return YES;
 }
 
@@ -1978,6 +2053,28 @@ static __weak JBFloatController *gFloatCtrl = nil;
 }
 
 @end
+
+static void JBToggleFloatFill(void) {
+    NSUserDefaults *d = [JBPrefs defaults];
+    BOOL now = [d objectForKey:@"JBWinFill"] ? [d boolForKey:@"JBWinFill"] : NO;
+    [d setBool:!now forKey:@"JBWinFill"];
+    [d synchronize];
+    JBFloatController *c = [JBFloatController shared];
+    [c applyVideoGravity];
+    JBLog(@"小窗填充切换为 %@", !now ? @"铺满" : @"适应");
+}
+
+static void JBApplyFloatSize(NSInteger preset) {
+    [[JBFloatController shared] applySizePreset:preset];
+}
+
+static void JBHideFloatWindow(void) {
+    Class c = NSClassFromString(@"JBFloatController");
+    id inst = [c performSelector:@selector(shared)];
+    if (inst && [inst respondsToSelector:@selector(hide)]) {
+        [inst performSelector:@selector(hide)];
+    }
+}
 
 static BOOL JBToggleFloat(void) {
     JBFloatController *c = [JBFloatController shared];
