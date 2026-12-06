@@ -381,9 +381,128 @@ static void JBApplyRate(double rate) {
         }
     }
     JBLog(@"设置倍速 %.2fx", rate);
+
+    // 倍速记忆：把这次倍速记下来，下次开小窗自动套用
+    if ([JBPrefs boolKey:kJBRememberRate default:YES] && rate >= 1.0) {
+        NSUserDefaults *d = [JBPrefs defaults];
+        [d setDouble:rate forKey:[NSString stringWithUTF8String:kJBLastRate]];
+        [d synchronize];
+        [JBPrefs invalidate];
+    }
+}
+
+#pragma mark - 剧集识别 / 上下集切换
+
+static void JBCollectLabels(UIView *v, NSInteger depth, NSMutableArray *out) {
+    if (!v || depth > 24) return;
+    if ([v isKindOfClass:[UILabel class]]) {
+        UILabel *l = (UILabel *)v;
+        if (l.text.length > 0 && !l.hidden && l.alpha > 0.01 && l.text.length < 40) {
+            [out addObject:l.text];
+        }
+    }
+    for (UIView *s in v.subviews) JBCollectLabels(s, depth + 1, out);
+}
+
+/// 从当前界面文字里拼出「第 N 集 / 共 M 集」
+static NSString *JBFindEpisodeInfo(void) {
+    NSMutableArray *texts = [NSMutableArray array];
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        JBCollectLabels(w, 0, texts);
+    }
+    if (texts.count == 0) return nil;
+
+    NSRegularExpression *reCur = [NSRegularExpression regularExpressionWithPattern:@"第\\s*(\\d{1,4})\\s*集" options:0 error:NULL];
+    NSRegularExpression *reAll = [NSRegularExpression regularExpressionWithPattern:@"共\\s*(\\d{1,4})\\s*集" options:0 error:NULL];
+
+    NSString *cur = nil, *total = nil;
+    for (NSString *t in texts) {
+        if (!cur) {
+            NSTextCheckingResult *m = [reCur firstMatchInString:t options:0 range:NSMakeRange(0, t.length)];
+            if (m && m.numberOfRanges > 1) cur = [t substringWithRange:[m rangeAtIndex:1]];
+        }
+        if (!total) {
+            NSTextCheckingResult *m = [reAll firstMatchInString:t options:0 range:NSMakeRange(0, t.length)];
+            if (m && m.numberOfRanges > 1) total = [t substringWithRange:[m rangeAtIndex:1]];
+        }
+        if (cur && total) break;
+    }
+
+    if (!cur && !total) return nil;
+    if (cur && total) return [NSString stringWithFormat:@"第 %@ 集 / 共 %@ 集", cur, total];
+    if (cur) return [NSString stringWithFormat:@"第 %@ 集", cur];
+    return [NSString stringWithFormat:@"共 %@ 集", total];
+}
+
+/// 找出文案命中关键词的视图（含 UILabel 本体），再往上找可点击的祖先
+static UIView *JBFindViewForKeywords(UIView *v, NSArray<NSString *> *keywords, NSInteger depth) {
+    if (!v || depth > 24) return nil;
+
+    if ([v isKindOfClass:[UILabel class]]) {
+        NSString *t = [(UILabel *)v text];
+        if (t.length > 0) {
+            for (NSString *k in keywords) {
+                if ([t isEqualToString:k] || [t containsString:k]) {
+                    return v;
+                }
+            }
+        }
+    }
+    for (UIView *s in v.subviews) {
+        UIView *r = JBFindViewForKeywords(s, keywords, depth + 1);
+        if (r) return r;
+    }
+    return nil;
+}
+
+static BOOL JBJumpEpisode(NSInteger delta) {
+    NSArray<NSString *> *keys = (delta > 0)
+        ? @[@"下一集", @"下集", @"下一话"]
+        : @[@"上一集", @"上集", @"上一话"];
+
+    NSArray<UIWindow *> *wins = [UIApplication sharedApplication].windows;
+
+    // 1) 优先走 UIControl 的点击事件
+    for (UIWindow *w in wins) {
+        UIView *label = JBFindViewForKeywords(w, keys, 0);
+        if (!label) continue;
+
+        UIView *p = label;
+        for (NSInteger i = 0; i < 12 && p; i++) {
+            if ([p isKindOfClass:[UIControl class]]) {
+                @try {
+                    [(UIControl *)p sendActionsForControlEvents:UIControlEventTouchUpInside];
+                    JBLog(@"切换剧集：命中控件 %@（delta=%ld）", NSStringFromClass([p class]), (long)delta);
+                    return YES;
+                } @catch (NSException *e) {
+                    JBLog(@"切换剧集点击异常：%@", e.reason);
+                }
+            }
+            p = p.superview;
+        }
+
+        // 2) 自定义视图没有 UIControl，试无障碍激活（多数 App 都实现了）
+        @try {
+            if ([label.superview respondsToSelector:@selector(accessibilityActivate)] && [label.superview accessibilityActivate]) {
+                JBLog(@"切换剧集：无障碍激活成功（delta=%ld）", (long)delta);
+                return YES;
+            }
+        } @catch (NSException *e) {
+            (void)e;
+        }
+    }
+    JBLog(@"切换剧集：没找到「%@」按钮", keys.firstObject);
+    return NO;
 }
 
 #pragma mark - 悬浮球视图
+
+/// 球上的文字，默认「红果」，可在设置里改成任意两三个字
+static NSString *JBBallLabelText(void) {
+    NSString *s = [JBPrefs stringKey:kJBBallText default:@"红果"];
+    if (s.length > 3) s = [s substringToIndex:3];
+    return s;
+}
 
 @interface JBBallView : UIView
 @property (nonatomic, strong) CAGradientLayer *grad;
@@ -394,6 +513,7 @@ static void JBApplyRate(double rate) {
 @property (nonatomic, assign) NSInteger flashToken;
 - (void)flashText:(NSString *)text;
 - (void)flashFail;
+- (void)applyIdleStyle;
 @end
 
 @implementation JBBallView
@@ -456,22 +576,52 @@ static void JBApplyRate(double rate) {
 }
 
 - (void)applyIdleStyle {
-    self.grad.colors = @[(id)[UIColor colorWithRed:1.00 green:0.23 blue:0.19 alpha:1.0].CGColor,
-                         (id)[UIColor colorWithRed:1.00 green:0.42 blue:0.27 alpha:1.0].CGColor];
-    self.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.35].CGColor;
+    NSInteger theme = [JBPrefs intKey:kJBTheme default:0];
+
+    if (theme == 1) {                       // 墨黑
+        self.grad.colors = @[(id)[UIColor colorWithWhite:0.13 alpha:1.0].CGColor,
+                             (id)[UIColor colorWithWhite:0.24 alpha:1.0].CGColor];
+        self.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.22].CGColor;
+        self.label.textColor = [UIColor whiteColor];
+        self.ring.strokeColor = [UIColor colorWithWhite:1.0 alpha:0.95].CGColor;
+    } else if (theme == 2) {                // 纯白
+        self.grad.colors = @[(id)[UIColor colorWithWhite:1.00 alpha:1.0].CGColor,
+                             (id)[UIColor colorWithWhite:0.92 alpha:1.0].CGColor];
+        self.layer.borderColor = [UIColor colorWithWhite:0.0 alpha:0.18].CGColor;
+        self.label.textColor = [UIColor colorWithWhite:0.12 alpha:1.0];
+        self.ring.strokeColor = [UIColor colorWithWhite:0.10 alpha:0.85].CGColor;
+    } else {                                // 红（默认）
+        self.grad.colors = @[(id)[UIColor colorWithRed:1.00 green:0.23 blue:0.19 alpha:1.0].CGColor,
+                             (id)[UIColor colorWithRed:1.00 green:0.42 blue:0.27 alpha:1.0].CGColor];
+        self.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.35].CGColor;
+        self.label.textColor = [UIColor whiteColor];
+        self.ring.strokeColor = [UIColor colorWithWhite:1.0 alpha:0.95].CGColor;
+    }
     self.layer.borderWidth = 1.0;
+    self.label.text = JBBallLabelText();
 }
 
 - (void)setActiveState:(BOOL)activeState {
     _activeState = activeState;
-    if (activeState) {
+    if (!activeState) {
+        [self applyIdleStyle];
+        return;
+    }
+    NSInteger theme = [JBPrefs intKey:kJBTheme default:0];
+    if (theme == 2) {
+        self.layer.borderColor = [UIColor colorWithRed:1.00 green:0.23 blue:0.19 alpha:1.0].CGColor;
+    } else {
         self.grad.colors = @[(id)[UIColor colorWithRed:0.72 green:0.05 blue:0.09 alpha:1.0].CGColor,
                              (id)[UIColor colorWithRed:0.94 green:0.20 blue:0.22 alpha:1.0].CGColor];
         self.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.95].CGColor;
-        self.layer.borderWidth = 2.0;
-    } else {
-        [self applyIdleStyle];
     }
+    self.layer.borderWidth = 2.0;
+}
+
+/// 任何手指按下都通知控制器：重置闲置淡化计时
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [super touchesBegan:touches withEvent:event];
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"JBBallTouched" object:nil];
 }
 
 - (void)setProgress:(CGFloat)progress {
@@ -497,7 +647,7 @@ static void JBApplyRate(double rate) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.1 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         if (token != self.flashToken) return;
-        self.label.text = @"红果";
+        self.label.text = JBBallLabelText();
         [self setNeedsLayout];
     });
 }
@@ -518,6 +668,8 @@ static void JBApplyRate(double rate) {
 @property (nonatomic, strong) UIWindow *win;
 @property (nonatomic, strong) JBBallView *ball;
 @property (nonatomic, strong) NSTimer *timer;
+@property (nonatomic, assign) CFTimeInterval lastTouch;
+@property (nonatomic, assign) BOOL faded;
 + (instancetype)shared;
 - (void)refresh;
 - (void)setActive:(BOOL)active;
@@ -735,15 +887,35 @@ static void JBBallFlashText(NSString *text) {
 
     BOOL running = gPipActive;
     AVPlayer *p = JBFindPlayer();
+    NSString *epInfo = JBFindEpisodeInfo();
 
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"红果小窗"
-                                                                message:nil
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:(epInfo ?: @"红果小窗")
+                                                                message:(epInfo ? @"在看的剧集" : nil)
                                                          preferredStyle:UIAlertControllerStyleActionSheet];
 
     [ac addAction:[UIAlertAction actionWithTitle:(running ? @"关掉小窗" : @"开小窗")
                                            style:UIAlertActionStyleDefault
                                          handler:^(UIAlertAction *a) {
         if (running) JBStopPip(); else JBStartPipRetry(4);
+    }]];
+
+    [ac addAction:[UIAlertAction actionWithTitle:@"下一集"
+                                           style:UIAlertActionStyleDefault
+                                         handler:^(UIAlertAction *a) {
+        BOOL ok = JBJumpEpisode(1);
+        [[self ball] flashText:(ok ? @"下一集" : @"没找到")];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.4 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            NSString *ep = JBFindEpisodeInfo();
+            if (ep) JBLog(@"切换后剧集信息：%@", ep);
+        });
+    }]];
+
+    [ac addAction:[UIAlertAction actionWithTitle:@"上一集"
+                                           style:UIAlertActionStyleDefault
+                                         handler:^(UIAlertAction *a) {
+        BOOL ok = JBJumpEpisode(-1);
+        [[self ball] flashText:(ok ? @"上一集" : @"没找到")];
     }]];
 
     if (p) {
@@ -788,8 +960,84 @@ static void JBBallFlashText(NSString *text) {
 
 #pragma mark 播放进度
 
+static __weak AVPlayerItem *gSkipItem = nil;
+static BOOL gSkippedIntro = NO;
+static BOOL gSkippedOutro = NO;
+
+/// 自动跳片头 / 片尾：每集只跳一次，手动拖回去不会被强行拉走
+- (void)autoSkipTick {
+    double intro = [JBPrefs doubleKey:kJBSkipIntro default:0.0];
+    double outro = [JBPrefs doubleKey:kJBSkipOutro default:0.0];
+    if (intro < 0.5 && outro < 0.5) return;
+
+    AVPlayer *p = JBFindPlayer();
+    AVPlayerItem *item = p.currentItem;
+    if (!p || !item) return;
+
+    if (item != gSkipItem) {
+        gSkipItem = item;
+        gSkippedIntro = NO;
+        gSkippedOutro = NO;
+    }
+
+    double dur = CMTimeGetSeconds(item.duration);
+    double cur = CMTimeGetSeconds(p.currentTime);
+    if (!isfinite(cur)) return;
+
+    if (intro > 0.5 && !gSkippedIntro && cur > 0.15 && cur < intro - 0.4) {
+        gSkippedIntro = YES;
+        [p seekToTime:CMTimeMakeWithSeconds(intro, 600) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
+        JBLog(@"自动跳过片头 %.1fs", intro);
+        return;
+    }
+
+    if (outro > 0.5 && !gSkippedOutro && isfinite(dur) && dur > outro + 5.0 && (dur - cur) <= outro) {
+        gSkippedOutro = YES;
+        [p seekToTime:CMTimeMakeWithSeconds(MAX(0.0, dur - 0.2), 600) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
+        JBLog(@"自动跳过片尾 %.1fs", outro);
+    }
+}
+
+/// 闲置 6 秒把球淡下去，手指一碰立刻恢复，避免挡字幕
+- (void)idleFadeTick {
+    if (!self.win) return;
+
+    CGFloat base = [JBPrefs doubleKey:kJBBallAlpha default:1.0];
+
+    if (![JBPrefs boolKey:kJBIdleFade default:YES]) {
+        if (self.faded) {
+            self.faded = NO;
+            self.win.alpha = base;
+        }
+        return;
+    }
+
+    CFTimeInterval now = CACurrentMediaTime();
+    if (self.lastTouch <= 0.0) self.lastTouch = now;
+    if (now - self.lastTouch < 6.0) return;
+    if (self.faded) return;
+
+    self.faded = YES;
+    CGFloat target = MAX(0.22, base * 0.35);
+    [UIView animateWithDuration:0.45 animations:^{
+        self.win.alpha = target;
+    }];
+}
+
+- (void)onBallTouched {
+    self.lastTouch = CACurrentMediaTime();
+    if (!self.faded) return;
+    self.faded = NO;
+    [UIView animateWithDuration:0.18 animations:^{
+        self.win.alpha = [JBPrefs doubleKey:kJBBallAlpha default:1.0];
+    }];
+}
+
 - (void)tick {
     if (!self.ball) return;
+    [self autoSkipTick];
+    [self idleFadeTick];
+
     if (![JBPrefs boolKey:kJBShowRing default:YES]) {
         self.ball.progress = 0.0;
         return;
@@ -824,6 +1072,9 @@ static void JBBallFlashText(NSString *text) {
     }
     if (self.win) {
         self.win.alpha = [JBPrefs doubleKey:kJBBallAlpha default:1.0];
+        self.faded = NO;
+        self.lastTouch = CACurrentMediaTime();
+        [self.ball applyIdleStyle];
         [self applyPositionAnimated:NO];
         [self setActive:gPipActive];
         return;
@@ -895,6 +1146,13 @@ static void JBBallFlashText(NSString *text) {
                                                  selector:@selector(onResignActive)
                                                      name:UIApplicationWillResignActiveNotification
                                                    object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(onBallTouched)
+                                                     name:@"JBBallTouched"
+                                                   object:nil];
+
+        self.lastTouch = CACurrentMediaTime();
+        self.faded = NO;
 
         JBLog(@"悬浮球已创建 size=%.0f", size);
     } @catch (NSException *e) {
@@ -968,6 +1226,18 @@ static void JBBallFlashText(NSString *text) {
     JBBallSetActive(YES);
     %orig;
     JBApplyWindowScale();
+
+    // 上次看到 1.5x，这次开窗直接续上
+    if ([JBPrefs boolKey:kJBRememberRate default:YES]) {
+        double last = [JBPrefs doubleKey:kJBLastRate default:1.0];
+        if (last > 1.001) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.55 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                JBApplyRate(last);
+                JBBallFlashText([NSString stringWithFormat:@"%.1fx", last]);
+            });
+        }
+    }
 }
 
 - (void)stopPictureInPicture {
@@ -981,6 +1251,22 @@ static void JBBallFlashText(NSString *text) {
 
 #pragma mark - 启动
 
+static void JBPrefsChangedCallback(CFNotificationCenterRef center, void *observer, CFStringRef name,
+                                   const void *object, CFDictionaryRef info) {
+    [JBPrefs invalidate];
+    JBLog(@"收到设置变更，重新加载偏好");
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[JBBallController shared] refresh];
+    });
+}
+
+static void JBRegisterPrefsObserver(void) {
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL,
+                                    JBPrefsChangedCallback,
+                                    (__bridge CFStringRef)[NSString stringWithUTF8String:kJBPrefsChanged],
+                                    NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
+}
+
 %ctor {
     @autoreleasepool {
         NSBundle *b = [NSBundle mainBundle];
@@ -989,6 +1275,7 @@ static void JBBallFlashText(NSString *text) {
         JBLogReset([NSString stringWithFormat:@"==== 红果小窗 0.2.0 注入 %@ (%@) ====", bid, ver]);
 
         JBInstallAspectHooks();
+        JBRegisterPrefsObserver();
 
         // 等 App 主窗口就绪再挂悬浮球
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),

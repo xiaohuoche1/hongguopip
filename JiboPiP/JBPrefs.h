@@ -2,8 +2,10 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// 偏好 suite（设置面板与注入 App 的 dylib 共用一套 NSUserDefaults）
+/// 偏好 suite（设置面板与注入 App 的 dylib 共用一套偏好的域名）
 extern const char *kJBSuiteName;
+/// 设置变更后广播的 Darwin 通知名
+extern const char *kJBPrefsChanged;
 
 /// 总开关（bool）
 extern const char *kJBEnabled;
@@ -33,12 +35,36 @@ extern const char *kJBShowRing;
 /// 写诊断日志（bool）
 extern const char *kJBLogEnabled;
 
+/// 悬浮球配色（int：0 = 红，1 = 墨黑，2 = 纯白）
+extern const char *kJBTheme;
+/// 悬浮球文字（string，默认「红果」）
+extern const char *kJBBallText;
+/// 闲置自动淡化（bool）
+extern const char *kJBIdleFade;
+
+/// 记住倍速（bool）
+extern const char *kJBRememberRate;
+/// 上次使用的倍速（double）
+extern const char *kJBLastRate;
+/// 自动跳过片头秒数（double，0 = 关）
+extern const char *kJBSkipIntro;
+/// 自动跳过片尾秒数（double，0 = 关）
+extern const char *kJBSkipOutro;
+
 @interface JBPrefs : NSObject
 
+/// 本进程自己的 NSUserDefaults（写本地状态用，例如上次倍速）
 + (NSUserDefaults *)defaults;
+
+/// 跨进程读取偏好：CFPreferences 全局域 → plist 直读 → suite 兜底，并做进程内缓存
++ (NSDictionary *)snapshot;
+/// 清掉进程内缓存（收到设置变更通知后调用）
++ (void)invalidate;
+
 + (BOOL)boolKey:(const char *)key default:(BOOL)def;
 + (NSInteger)intKey:(const char *)key default:(NSInteger)def;
 + (double)doubleKey:(const char *)key default:(double)def;
++ (NSString *)stringKey:(const char *)key default:(NSString *)def;
 
 @end
 

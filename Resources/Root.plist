@@ -172,6 +172,128 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
+			<string>外观细节</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>default</key>
+			<integer>0</integer>
+			<key>defaults</key>
+			<string>com.jiboteng.hongguopip</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>key</key>
+			<string>JBTheme</string>
+			<key>label</key>
+			<string>球体配色</string>
+			<key>validTitles</key>
+			<array>
+				<string>红果红</string>
+				<string>墨黑</string>
+				<string>纯白</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+				<integer>2</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSTextFieldCell</string>
+			<key>default</key>
+			<string>红果</string>
+			<key>defaults</key>
+			<string>com.jiboteng.hongguopip</string>
+			<key>key</key>
+			<string>JBBallText</string>
+			<key>label</key>
+			<string>球上文字</string>
+			<key>placeholder</key>
+			<string>红果</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.jiboteng.hongguopip</string>
+			<key>key</key>
+			<string>JBIdleFade</string>
+			<key>label</key>
+			<string>闲置 6 秒自动淡化</string>
+		</dict>
+
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>播放增强</string>
+			<key>footerText</key>
+			<string>短剧一路看下来，片头片尾和倍速最烦人，这三项都是一次设置、长期生效。</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.jiboteng.hongguopip</string>
+			<key>key</key>
+			<string>JBRememberRate</string>
+			<key>label</key>
+			<string>记住倍速（下次开窗自动套用）</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSliderCell</string>
+			<key>default</key>
+			<real>0</real>
+			<key>defaults</key>
+			<string>com.jiboteng.hongguopip</string>
+			<key>key</key>
+			<string>JBSkipIntro</string>
+			<key>label</key>
+			<string>自动跳片头（秒）</string>
+			<key>max</key>
+			<real>30</real>
+			<key>min</key>
+			<real>0</real>
+			<key>showValue</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSliderCell</string>
+			<key>default</key>
+			<real>0</real>
+			<key>defaults</key>
+			<string>com.jiboteng.hongguopip</string>
+			<key>key</key>
+			<string>JBSkipOutro</string>
+			<key>label</key>
+			<string>自动跳片尾（秒）</string>
+			<key>max</key>
+			<real>90</real>
+			<key>min</key>
+			<real>0</real>
+			<key>showValue</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>跳片头片尾每集只执行一次；你手动拖回进度条不会被再次拉走。</string>
+		</dict>
+
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
 			<string>悬浮球手势</string>
 			<key>footerText</key>
 			<string>单击开关小窗，双击切倍速或静音，长按弹出快捷菜单（开/关小窗、静音、倍速、归位）。</string>
@@ -265,7 +387,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>红果小窗 · 0.3.2 · 适配 iOS 15.0 – 17.3.1（rootless / roothide）\n作者：季伯腾</string>
+			<string>红果小窗 · 0.4.0 · 适配 iOS 15.0 – 17.3.1（rootless / roothide）\n作者：季伯腾</string>
 		</dict>
 	</array>
 </dict>

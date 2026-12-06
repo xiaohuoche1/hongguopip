@@ -1,6 +1,7 @@
 #import "JBPPrefListController.h"
 #import "JBPrefs.h"
 #import <QuartzCore/QuartzCore.h>
+#import <notify.h>
 
 #pragma mark - 顶部卡片
 
@@ -143,13 +144,29 @@
 
     BOOL on = [JBPrefs boolKey:kJBEnabled default:YES] && [JBPrefs boolKey:kJBShowBall default:YES];
 
-    self.verLabel.text = @" v0.3.2 ";
+    self.verLabel.text = @" v0.4.0 ";
     self.metaLabel.text = [NSString stringWithFormat:@"球径 %ldpt · 不透明度 %ld%% · %@%@",
                            (long)size, (long)alpha, aspectName, on ? @"" : @" · 已关闭"];
 
+    NSString *ballText = [JBPrefs stringKey:kJBBallText default:@"红果"];
+    self.ballText.text = ballText.length > 3 ? [ballText substringToIndex:3] : ballText;
+
+    NSInteger theme = [JBPrefs intKey:kJBTheme default:0];
+
     if (on) {
-        self.ballGrad.colors = @[(id)[UIColor colorWithRed:1.00 green:0.23 blue:0.19 alpha:1.0].CGColor,
-                                 (id)[UIColor colorWithRed:1.00 green:0.42 blue:0.27 alpha:1.0].CGColor];
+        if (theme == 1) {
+            self.ballGrad.colors = @[(id)[UIColor colorWithWhite:0.13 alpha:1.0].CGColor,
+                                     (id)[UIColor colorWithWhite:0.24 alpha:1.0].CGColor];
+            self.ballText.textColor = [UIColor whiteColor];
+        } else if (theme == 2) {
+            self.ballGrad.colors = @[(id)[UIColor colorWithWhite:1.00 alpha:1.0].CGColor,
+                                     (id)[UIColor colorWithWhite:0.92 alpha:1.0].CGColor];
+            self.ballText.textColor = [UIColor colorWithWhite:0.12 alpha:1.0];
+        } else {
+            self.ballGrad.colors = @[(id)[UIColor colorWithRed:1.00 green:0.23 blue:0.19 alpha:1.0].CGColor,
+                                     (id)[UIColor colorWithRed:1.00 green:0.42 blue:0.27 alpha:1.0].CGColor];
+            self.ballText.textColor = [UIColor whiteColor];
+        }
         self.ballView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.55].CGColor;
         self.ballView.layer.borderWidth = 1.5;
         self.ballView.alpha = [JBPrefs doubleKey:kJBBallAlpha default:1.0];
@@ -247,10 +264,19 @@
     [h refresh];
 }
 
-/// 任意开关 / 滑杆变化后，顶部卡片跟着刷新，形成实时预览
+/// 任意开关 / 滑杆变化后：同步写一份到全局域（红果进程才读得到），再通知它重新加载
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
     [super setPreferenceValue:value specifier:specifier];
     @try {
+        NSString *key = [specifier propertyForKey:@"key"];
+        if (key.length > 0) {
+            CFStringRef domain = (__bridge CFStringRef)[NSString stringWithUTF8String:kJBSuiteName];
+            CFPreferencesSetValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)value,
+                                  domain, kCFPreferencesAnyUser, kCFPreferencesAnyHost);
+            CFPreferencesAppSynchronize(domain);
+            notify_post(kJBPrefsChanged);
+        }
+        [JBPrefs invalidate];
         [self.jbHeader refresh];
     } @catch (NSException *e) {
         (void)e;
@@ -264,6 +290,24 @@
         [defs removeObjectForKey:key];
     }
     [defs synchronize];
+
+    // 全局域也清一遍，否则红果进程里还是旧设置
+    @try {
+        CFStringRef domain = (__bridge CFStringRef)[NSString stringWithUTF8String:kJBSuiteName];
+        CFArrayRef keys = CFPreferencesCopyKeyList(domain, kCFPreferencesAnyUser, kCFPreferencesAnyHost);
+        if (keys) {
+            for (NSString *k in (__bridge NSArray *)keys) {
+                CFPreferencesSetValue((__bridge CFStringRef)k, NULL, domain, kCFPreferencesAnyUser, kCFPreferencesAnyHost);
+            }
+            CFRelease(keys);
+        }
+        CFPreferencesAppSynchronize(domain);
+    } @catch (NSException *e) {
+        (void)e;
+    }
+    notify_post(kJBPrefsChanged);
+    [JBPrefs invalidate];
+
     [self reloadSpecifiers];
     [self.jbHeader refresh];
 
