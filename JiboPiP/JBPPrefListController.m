@@ -144,7 +144,7 @@
 
     BOOL on = [JBPrefs boolKey:kJBEnabled default:YES] && [JBPrefs boolKey:kJBShowBall default:YES];
 
-    self.verLabel.text = @" v0.4.0 ";
+    self.verLabel.text = @" v0.5.0 ";
     self.metaLabel.text = [NSString stringWithFormat:@"球径 %ldpt · 不透明度 %ld%% · %@%@",
                            (long)size, (long)alpha, aspectName, on ? @"" : @" · 已关闭"];
 

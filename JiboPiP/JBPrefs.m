@@ -23,6 +23,8 @@ const char *kJBTheme            = "JBTheme";
 const char *kJBBallText         = "JBBallText";
 const char *kJBIdleFade         = "JBIdleFade";
 
+const char *kJBRememberMute     = "JBRememberMute";
+const char *kJBLastMuted        = "JBLastMuted";
 const char *kJBRememberRate     = "JBRememberRate";
 const char *kJBLastRate         = "JBLastRate";
 const char *kJBSkipIntro        = "JBSkipIntro";

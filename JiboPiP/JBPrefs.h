@@ -42,6 +42,10 @@ extern const char *kJBBallText;
 /// 闲置自动淡化（bool）
 extern const char *kJBIdleFade;
 
+/// 记住静音状态（bool）
+extern const char *kJBRememberMute;
+/// 上次静音状态（bool）
+extern const char *kJBLastMuted;
 /// 记住倍速（bool）
 extern const char *kJBRememberRate;
 /// 上次使用的倍速（double）

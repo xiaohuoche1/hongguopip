@@ -20,6 +20,7 @@
 #pragma mark - 全局状态
 
 static BOOL gPipActive       = NO;    // 画中画是否进行中
+static CFTimeInterval gSleepDeadline = 0;  // 定时关闭的时间点（0 = 未设置）
 static BOOL gHooksInstalled  = NO;    // 比例钩子是否已挂
 
 static NSHashTable *gPipTable = nil;  // 弱引用登记所有 AVPictureInPictureController
@@ -389,6 +390,65 @@ static void JBApplyRate(double rate) {
         [d synchronize];
         [JBPrefs invalidate];
     }
+}
+
+#pragma mark - 静音记忆 / 观看统计
+
+static void JBSaveMute(BOOL muted) {
+    if (![JBPrefs boolKey:kJBRememberMute default:YES]) return;
+    NSUserDefaults *d = [JBPrefs defaults];
+    [d setBool:muted forKey:[NSString stringWithUTF8String:kJBLastMuted]];
+    [d synchronize];
+    [JBPrefs invalidate];
+}
+
+static NSString *JBTodayString(void) {
+    static NSDateFormatter *f = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        f = [[NSDateFormatter alloc] init];
+        f.dateFormat = @"yyyy-MM-dd";
+    });
+    return [f stringFromDate:[NSDate date]];
+}
+
+/// 边播边计时：只在真的在播的时候累加，暂停/后台不计
+static void JBStatTick(void) {
+    AVPlayer *p = JBFindPlayer();
+    if (!p || p.rate <= 0.01) return;
+
+    NSUserDefaults *d = [JBPrefs defaults];
+    NSString *day = JBTodayString();
+    if (![day isEqualToString:([d stringForKey:@"JBStatDate"] ?: @"")]) {
+        [d setObject:day forKey:@"JBStatDate"];
+        [d setDouble:0.0 forKey:@"JBStatSeconds"];
+        [d setInteger:0 forKey:@"JBStatPipCount"];
+    }
+
+    double sec = [d doubleForKey:@"JBStatSeconds"] + 1.0;
+    [d setDouble:sec forKey:@"JBStatSeconds"];
+    if (fmod(sec, 15.0) < 0.5) [d synchronize];
+}
+
+static void JBStatCountPip(void) {
+    NSUserDefaults *d = [JBPrefs defaults];
+    NSString *day = JBTodayString();
+    if (![day isEqualToString:([d stringForKey:@"JBStatDate"] ?: @"")]) {
+        [d setObject:day forKey:@"JBStatDate"];
+        [d setDouble:0.0 forKey:@"JBStatSeconds"];
+        [d setInteger:0 forKey:@"JBStatPipCount"];
+    }
+    [d setInteger:[d integerForKey:@"JBStatPipCount"] + 1 forKey:@"JBStatPipCount"];
+    [d synchronize];
+}
+
+static NSString *JBStatSummary(void) {
+    NSUserDefaults *d = [JBPrefs defaults];
+    if (![JBTodayString() isEqualToString:([d stringForKey:@"JBStatDate"] ?: @"")]) return nil;
+    double sec = [d doubleForKey:@"JBStatSeconds"];
+    NSInteger cnt = [d integerForKey:@"JBStatPipCount"];
+    if (sec < 60.0 && cnt == 0) return nil;
+    return [NSString stringWithFormat:@"今天看了 %.0f 分钟 · 开窗 %ld 次", sec / 60.0, (long)cnt];
 }
 
 #pragma mark - 剧集识别 / 上下集切换
@@ -848,6 +908,7 @@ static void JBBallFlashText(NSString *text) {
 
     if (mode == 1) {                           // 双击静音
         p.muted = !p.muted;
+        JBSaveMute(p.muted);
         [self.ball flashText:p.muted ? @"静音" : @"有声"];
         JBLog(@"双击：静音 = %@", p.muted ? @"是" : @"否");
         return;
@@ -889,8 +950,11 @@ static void JBBallFlashText(NSString *text) {
     AVPlayer *p = JBFindPlayer();
     NSString *epInfo = JBFindEpisodeInfo();
 
+    NSString *stat = JBStatSummary();
+    NSString *msg = epInfo ? ([stat length] ? [NSString stringWithFormat:@"%@\n%@", epInfo, stat] : epInfo) : stat;
+
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:(epInfo ?: @"红果小窗")
-                                                                message:(epInfo ? @"在看的剧集" : nil)
+                                                                message:msg
                                                          preferredStyle:UIAlertControllerStyleActionSheet];
 
     [ac addAction:[UIAlertAction actionWithTitle:(running ? @"关掉小窗" : @"开小窗")
@@ -923,6 +987,7 @@ static void JBBallFlashText(NSString *text) {
                                                style:UIAlertActionStyleDefault
                                              handler:^(UIAlertAction *a) {
             p.muted = !p.muted;
+            JBSaveMute(p.muted);
             [[self ball] flashText:p.muted ? @"静音" : @"有声"];
         }]];
         [ac addAction:[UIAlertAction actionWithTitle:@"倍速 1.0×"
@@ -944,6 +1009,23 @@ static void JBBallFlashText(NSString *text) {
         [ac addAction:[UIAlertAction actionWithTitle:@"未找到播放器（先播放视频）"
                                                style:UIAlertActionStyleDefault
                                              handler:nil]];
+    }
+
+    // 定时关闭：未设置时点一下 = 30 分钟后暂停，已设置则显示剩余并可取消
+    if (gSleepDeadline > 0.0) {
+        NSInteger left = (NSInteger)ceil((gSleepDeadline - CACurrentMediaTime()) / 60.0);
+        NSString *t = [NSString stringWithFormat:@"取消定时关闭（剩 %ld 分）", (long)MAX(1, left)];
+        [ac addAction:[UIAlertAction actionWithTitle:t
+                                               style:UIAlertActionStyleDestructive
+                                             handler:^(UIAlertAction *a) {
+            [self setSleepTimer:0];
+        }]];
+    } else {
+        [ac addAction:[UIAlertAction actionWithTitle:@"30 分钟后自动暂停"
+                                               style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *a) {
+            [self setSleepTimer:30];
+        }]];
     }
 
     [ac addAction:[UIAlertAction actionWithTitle:@"悬浮球归位"
@@ -1024,6 +1106,30 @@ static BOOL gSkippedOutro = NO;
     }];
 }
 
+- (void)sleepTimerTick {
+    if (gSleepDeadline <= 0.0) return;
+    if (CACurrentMediaTime() < gSleepDeadline) return;
+
+    gSleepDeadline = 0.0;
+    AVPlayer *p = JBFindPlayer();
+    @try { [p pause]; } @catch (NSException *e) { (void)e; }
+    if (gPipActive) JBStopPip();
+    [self.ball flashText:@"定时到"];
+    JBLog(@"定时关闭：已暂停播放并收起小窗");
+}
+
+- (void)setSleepTimer:(NSInteger)minutes {
+    if (minutes <= 0) {
+        gSleepDeadline = 0.0;
+        [self.ball flashText:@"已取消"];
+        JBLog(@"定时关闭：已取消");
+        return;
+    }
+    gSleepDeadline = CACurrentMediaTime() + minutes * 60.0;
+    [self.ball flashText:[NSString stringWithFormat:@"%ld分后", (long)minutes]];
+    JBLog(@"定时关闭：%ld 分钟后暂停", (long)minutes);
+}
+
 - (void)onBallTouched {
     self.lastTouch = CACurrentMediaTime();
     if (!self.faded) return;
@@ -1037,6 +1143,8 @@ static BOOL gSkippedOutro = NO;
     if (!self.ball) return;
     [self autoSkipTick];
     [self idleFadeTick];
+    JBStatTick();
+    [self sleepTimerTick];
 
     if (![JBPrefs boolKey:kJBShowRing default:YES]) {
         self.ball.progress = 0.0;
@@ -1226,6 +1334,20 @@ static BOOL gSkippedOutro = NO;
     JBBallSetActive(YES);
     %orig;
     JBApplyWindowScale();
+
+    JBStatCountPip();
+
+    if ([JBPrefs boolKey:kJBRememberMute default:YES]) {
+        BOOL lastMuted = [JBPrefs boolKey:kJBLastMuted default:NO];
+        if (lastMuted) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                AVPlayer *p = JBFindPlayer();
+                if (p) p.muted = YES;
+                JBLog(@"恢复上次静音状态");
+            });
+        }
+    }
 
     // 上次看到 1.5x，这次开窗直接续上
     if ([JBPrefs boolKey:kJBRememberRate default:YES]) {
