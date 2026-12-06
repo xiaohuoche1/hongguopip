@@ -1440,6 +1440,21 @@ static void JBHideAppVideo(BOOL hide) {
     }
 }
 
+
+/// 小窗容器的根视图：只在小窗面板范围内接管触摸，其他地方放行给 App
+@interface JBFloatRootView : UIView
+@property (nonatomic, weak) UIView *panel;
+@end
+
+@implementation JBFloatRootView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    if (!self.panel || self.panel.hidden || self.panel.alpha < 0.05) return nil;
+    CGPoint p = [self.panel convertPoint:point fromView:self];
+    if (![self.panel pointInside:p withEvent:event]) return nil;
+    return [super hitTest:point withEvent:event];
+}
+@end
+
 @interface JBFloatController : NSObject <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) UIWindow *win;
 @property (nonatomic, strong) UIView *panel;
@@ -1533,6 +1548,10 @@ static __weak JBFloatController *gFloatCtrl = nil;
     root.view.backgroundColor = [UIColor clearColor];
     w.rootViewController = root;
     self.win = w;
+    // 让 window 的根视图是能放行触摸的子类
+    root.view = [[JBFloatRootView alloc] initWithFrame:w.bounds];
+    root.view.backgroundColor = [UIColor clearColor];
+    ((JBFloatRootView *)root.view).panel = nil;
 
     UIView *panel = [[UIView alloc] initWithFrame:[self initialPanelFrame]];
     panel.backgroundColor = [UIColor blackColor];
@@ -1542,6 +1561,9 @@ static __weak JBFloatController *gFloatCtrl = nil;
     panel.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.18].CGColor;
     [root.view addSubview:panel];
     self.panel = panel;
+    if ([root.view isKindOfClass:[JBFloatRootView class]]) {
+        ((JBFloatRootView *)root.view).panel = panel;
+    }
 
     self.video = [AVPlayerLayer layer];
     self.video.videoGravity = AVLayerVideoGravityResizeAspect;
@@ -1658,8 +1680,12 @@ static __weak JBFloatController *gFloatCtrl = nil;
         return;
     }
 
+    if (!self.win.superview && self.win.windowScene == nil) {
+        self.win.frame = [UIScreen mainScreen].bounds;
+    }
     self.video.player = src.player;
     self.win.hidden = NO;
+    [self.win makeKeyAndVisible];
     self.visible = YES;
     [self layoutPanel];
     JBHideAppVideo(YES);
