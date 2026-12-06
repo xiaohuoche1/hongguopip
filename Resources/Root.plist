@@ -72,6 +72,18 @@
 		</dict>
 		<dict>
 			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.jiboteng.hongguopip</string>
+			<key>key</key>
+			<string>JBNativeQuiet</string>
+			<key>label</key>
+			<string>清屏：调用红果自带</string>
+		</dict>
+		<dict>
+			<key>cell</key>
 			<string>PSLinkListCell</string>
 			<key>default</key>
 			<integer>0</integer>
