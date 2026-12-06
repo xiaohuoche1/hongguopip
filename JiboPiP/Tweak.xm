@@ -30,6 +30,7 @@ static void JBBallSetActive(BOOL active);
 static void JBTogglePip(void);
 static void JBBallFailFeedback(void);
 static void JBBallFlashText(NSString *text);
+static void JBToggleFloat(void);
 
 #pragma mark - 日志
 
@@ -924,6 +925,11 @@ static void JBBallFlashText(NSString *text) {
         }];
     }];
 
+    if ([JBPrefs intKey:kJBWindowMode default:0] == 1) {
+        JBToggleFloat();
+        return;
+    }
+
     JBTogglePip();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
@@ -1352,6 +1358,433 @@ static BOOL gSkippedOutro = NO;
 }
 
 @end
+
+
+#pragma mark - 自建悬浮小窗（剧名 / 集数 / 可拖动进度条 / 自由改尺寸）
+
+static void JBCollectLabelViews(UIView *v, NSInteger depth, NSMutableArray *out) {
+    if (!v || depth > 26) return;
+    if ([v isKindOfClass:[UILabel class]]) {
+        UILabel *l = (UILabel *)v;
+        if (l.text.length > 0 && !l.hidden && l.alpha > 0.05) [out addObject:l];
+    }
+    for (UIView *s in v.subviews) JBCollectLabelViews(s, depth + 1, out);
+}
+
+static BOOL JBLooksLikeMeta(NSString *t) {
+    NSArray *bad = @[@"集", @"作者声明", @"内容由", @"展开", @"全屏", @"选集", @"倍速", @"广告", @"赞助", @"红果小窗", @"确定"];
+    for (NSString *b in bad) {
+        if ([t containsString:b]) return YES;
+    }
+    return NO;
+}
+
+/// 剧名：挑字号最大、且不像副标题/集数的那条文字
+static NSString *JBFindDramaTitle(void) {
+    NSMutableArray *labels = [NSMutableArray array];
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (w.windowLevel >= UIWindowLevelAlert) continue;
+        JBCollectLabelViews(w, 0, labels);
+    }
+
+    UILabel *best = nil;
+    CGFloat bestScore = 0.0;
+    for (UILabel *l in labels) {
+        NSString *t = l.text;
+        if (t.length < 3 || t.length > 26) continue;
+        if (JBLooksLikeMeta(t)) continue;
+        CGFloat score = l.font.pointSize;
+        if ([t containsString:@"："] || [t containsString:@":"]) score += 6.0;
+        if (score > bestScore) { bestScore = score; best = l; }
+    }
+    return best.text;
+}
+
+static AVPlayerLayer *JBFindPlayerLayerInLayer(CALayer *l, NSInteger depth) {
+    if (!l || depth > 16) return nil;
+    if ([l isKindOfClass:[AVPlayerLayer class]]) {
+        AVPlayerLayer *pl = (AVPlayerLayer *)l;
+        if (pl.player) return pl;
+    }
+    for (CALayer *s in l.sublayers) {
+        AVPlayerLayer *r = JBFindPlayerLayerInLayer(s, depth + 1);
+        if (r) return r;
+    }
+    return nil;
+}
+
+static AVPlayerLayer *JBFindAppPlayerLayer(void) {
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (w.windowLevel >= UIWindowLevelAlert) continue;
+        AVPlayerLayer *p = JBFindPlayerLayerInLayer(w.layer, 0);
+        if (p) return p;
+    }
+    return nil;
+}
+
+/// App 自己的画面先藏起来（同一个 player 会同时往两个 layer 出画面）
+static void JBSetAppVideoHidden(CALayer *layer, BOOL hide, NSInteger depth) {
+    if (!layer || depth > 16) return;
+    if ([layer isKindOfClass:[AVPlayerLayer class]]) {
+        layer.opacity = hide ? 0.0f : 1.0f;
+    }
+    for (CALayer *s in layer.sublayers) JBSetAppVideoHidden(s, hide, depth + 1);
+}
+
+static void JBHideAppVideo(BOOL hide) {
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (w.windowLevel >= UIWindowLevelAlert) continue;
+        JBSetAppVideoHidden(w.layer, hide, 0);
+    }
+}
+
+@interface JBFloatController : NSObject <UIGestureRecognizerDelegate>
+@property (nonatomic, strong) UIWindow *win;
+@property (nonatomic, strong) UIView *panel;
+@property (nonatomic, strong) AVPlayerLayer *video;
+@property (nonatomic, strong) UIView *topBar;
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UILabel *epLabel;
+@property (nonatomic, strong) UIView *bottomBar;
+@property (nonatomic, strong) UISlider *slider;
+@property (nonatomic, strong) UILabel *timeLabel;
+@property (nonatomic, strong) UIView *handle;
+@property (nonatomic, strong) UIButton *closeBtn;
+@property (nonatomic, strong) NSTimer *timer;
+@property (nonatomic, assign) BOOL visible;
+@property (nonatomic, assign) BOOL dragging;
++ (instancetype)shared;
+- (void)toggle;
+- (void)show;
+- (void)hide;
+- (void)tick;
+@end
+
+static __weak JBFloatController *gFloatCtrl = nil;
+
+@implementation JBFloatController
+
++ (instancetype)shared {
+    static JBFloatController *inst = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        inst = [[JBFloatController alloc] init];
+        gFloatCtrl = inst;
+    });
+    return inst;
+}
+
+- (void)toggle {
+    if (self.visible) [self hide]; else [self show];
+}
+
+- (NSString *)savedRect {
+    return [JBPrefs stringKey:kJBWinRect default:@""];
+}
+
+- (CGRect)initialPanelFrame {
+    CGRect sb = [UIScreen mainScreen].bounds;
+    NSString *saved = [self savedRect];
+    if (saved.length > 0) {
+        NSArray *parts = [saved componentsSeparatedByString:@","];
+        if (parts.count == 4) {
+            CGFloat x = [parts[0] doubleValue] * sb.size.width;
+            CGFloat y = [parts[1] doubleValue] * sb.size.height;
+            CGFloat w = [parts[2] doubleValue] * sb.size.width;
+            CGFloat h = [parts[3] doubleValue] * sb.size.height;
+            if (w > 100 && h > 60) return CGRectMake(x, y, w, h);
+        }
+    }
+    CGFloat w = sb.size.width * 0.62;
+    CGFloat h = w * 9.0 / 16.0;
+    return CGRectMake((sb.size.width - w) * 0.5, sb.size.height * 0.22, w, h);
+}
+
+- (void)savePanelFrame {
+    CGRect sb = [UIScreen mainScreen].bounds;
+    if (sb.size.width < 1.0 || sb.size.height < 1.0) return;
+    CGRect f = self.panel.frame;
+    NSString *s = [NSString stringWithFormat:@"%.4f,%.4f,%.4f,%.4f",
+                   f.origin.x / sb.size.width, f.origin.y / sb.size.height,
+                   f.size.width / sb.size.width, f.size.height / sb.size.height];
+    NSUserDefaults *d = [JBPrefs defaults];
+    [d setObject:s forKey:[NSString stringWithUTF8String:kJBWinRect]];
+    [d synchronize];
+    [JBPrefs invalidate];
+}
+
+- (void)buildIfNeeded {
+    if (self.win) return;
+
+    UIWindow *w = nil;
+    for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+        if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+        if (scene.activationState != UISceneActivationStateForegroundActive) continue;
+        w = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+        break;
+    }
+    if (!w) w = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    w.windowLevel = UIWindowLevelAlert + 700;
+    w.backgroundColor = [UIColor clearColor];
+
+    UIViewController *root = [[UIViewController alloc] init];
+    root.view.backgroundColor = [UIColor clearColor];
+    w.rootViewController = root;
+    self.win = w;
+
+    UIView *panel = [[UIView alloc] initWithFrame:[self initialPanelFrame]];
+    panel.backgroundColor = [UIColor blackColor];
+    panel.layer.cornerRadius = 12.0;
+    panel.layer.masksToBounds = YES;
+    panel.layer.borderWidth = 1.0;
+    panel.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.18].CGColor;
+    [root.view addSubview:panel];
+    self.panel = panel;
+
+    self.video = [AVPlayerLayer layer];
+    self.video.videoGravity = AVLayerVideoGravityResizeAspect;
+    self.video.frame = panel.bounds;
+    [panel.layer addSublayer:self.video];
+
+    // 顶部：剧名 + 集数
+    UIView *top = [[UIView alloc] initWithFrame:CGRectZero];
+    top.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.42];
+    [panel addSubview:top];
+    self.topBar = top;
+
+    self.titleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    self.titleLabel.textColor = [UIColor whiteColor];
+    self.titleLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold];
+    self.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [top addSubview:self.titleLabel];
+
+    self.epLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    self.epLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.82];
+    self.epLabel.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightMedium];
+    [top addSubview:self.epLabel];
+
+    // 底部：进度条 + 时间
+    UIView *bottom = [[UIView alloc] initWithFrame:CGRectZero];
+    bottom.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.42];
+    [panel addSubview:bottom];
+    self.bottomBar = bottom;
+
+    self.slider = [[UISlider alloc] initWithFrame:CGRectZero];
+    self.slider.minimumValue = 0.0;
+    self.slider.maximumValue = 1.0;
+    self.slider.minimumTrackTintColor = [UIColor colorWithRed:1.00 green:0.26 blue:0.22 alpha:1.0];
+    self.slider.maximumTrackTintColor = [UIColor colorWithWhite:1.0 alpha:0.28];
+    [self.slider addTarget:self action:@selector(sliderDown) forControlEvents:UIControlEventTouchDown];
+    [self.slider addTarget:self action:@selector(sliderChanged) forControlEvents:UIControlEventValueChanged];
+    [self.slider addTarget:self action:@selector(sliderUp) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+    [bottom addSubview:self.slider];
+
+    self.timeLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    self.timeLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.85];
+    self.timeLabel.font = [UIFont monospacedDigitSystemFontOfSize:9.5 weight:UIFontWeightRegular];
+    self.timeLabel.textAlignment = NSTextAlignmentRight;
+    [bottom addSubview:self.timeLabel];
+
+    // 关闭
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+    [close setTitle:@"✕" forState:UIControlStateNormal];
+    [close setTitleColor:[UIColor colorWithWhite:1.0 alpha:0.9] forState:UIControlStateNormal];
+    close.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightBold];
+    close.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.42];
+    close.layer.cornerRadius = 11.0;
+    [close addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
+    [panel addSubview:close];
+    self.closeBtn = close;
+
+    // 右下角缩放手柄
+    UIView *handle = [[UIView alloc] initWithFrame:CGRectZero];
+    handle.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.30];
+    handle.layer.cornerRadius = 9.0;
+    handle.userInteractionEnabled = YES;
+    [panel addSubview:handle];
+    self.handle = handle;
+
+    UILabel *grip = [[UILabel alloc] initWithFrame:CGRectZero];
+    grip.text = @"⤡";
+    grip.textColor = [UIColor colorWithWhite:1.0 alpha:0.85];
+    grip.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightBold];
+    grip.textAlignment = NSTextAlignmentCenter;
+    grip.tag = 9911;
+    [handle addSubview:grip];
+
+    UIPanGestureRecognizer *move = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onMove:)];
+    move.delegate = self;
+    [panel addGestureRecognizer:move];
+
+    UIPanGestureRecognizer *resize = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onResize:)];
+    [handle addGestureRecognizer:resize];
+
+    [self layoutPanel];
+}
+
+- (void)layoutPanel {
+    CGRect b = self.panel.bounds;
+    CGFloat topH = 30.0;
+    CGFloat botH = 40.0;
+    CGFloat handleSide = 26.0;
+
+    self.video.frame = b;
+    self.topBar.frame = CGRectMake(0, 0, b.size.width, topH);
+    self.bottomBar.frame = CGRectMake(0, b.size.height - botH, b.size.width, botH);
+
+    CGFloat pad = 8.0;
+    CGFloat titleW = MAX(40.0, b.size.width - pad * 2 - 30.0);
+    self.titleLabel.frame = CGRectMake(pad, 3.0, titleW, 15.0);
+    self.epLabel.frame = CGRectMake(pad, 16.5, titleW, 12.0);
+
+    self.slider.frame = CGRectMake(pad, 2.0, MAX(40.0, b.size.width - pad * 2 - 58.0), 24.0);
+    self.timeLabel.frame = CGRectMake(b.size.width - pad - 54.0, 6.0, 54.0, 14.0);
+
+    self.closeBtn.frame = CGRectMake(b.size.width - 30.0, 5.0, 22.0, 22.0);
+
+    self.handle.frame = CGRectMake(b.size.width - handleSide - 2.0, b.size.height - handleSide - 2.0, handleSide, handleSide);
+    [[self.handle viewWithTag:9911] setFrame:self.handle.bounds];
+}
+
+- (void)show {
+    [self buildIfNeeded];
+
+    AVPlayerLayer *src = JBFindAppPlayerLayer();
+    if (!src || !src.player) {
+        JBBallFlashText(@"没找到画面");
+        JBLog(@"自建小窗：没找到可用的 AVPlayerLayer");
+        return;
+    }
+
+    self.video.player = src.player;
+    self.win.hidden = NO;
+    self.visible = YES;
+    [self layoutPanel];
+    JBHideAppVideo(YES);
+
+    if (!self.timer) {
+        self.timer = [NSTimer scheduledTimerWithTimeInterval:0.5 target:self selector:@selector(tick) userInfo:nil repeats:YES];
+    }
+    [self tick];
+    JBLog(@"自建小窗：已打开 %@", NSStringFromCGRect(self.panel.frame));
+}
+
+- (void)hide {
+    if (!self.visible) return;
+    self.visible = NO;
+    self.win.hidden = YES;
+    self.video.player = nil;
+    [self.timer invalidate];
+    self.timer = nil;
+    JBHideAppVideo(NO);
+    [self savePanelFrame];
+    JBLog(@"自建小窗：已关闭");
+}
+
+- (void)closeTapped {
+    [self hide];
+}
+
+- (void)sliderDown { self.dragging = YES; }
+
+- (void)sliderUp {
+    self.dragging = NO;
+    AVPlayer *p = self.video.player;
+    if (!p) return;
+    double t = self.slider.value;
+    [p seekToTime:CMTimeMakeWithSeconds(t, 600) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
+    JBLog(@"自建小窗：拖到 %.1fs", t);
+}
+
+- (void)sliderChanged {
+    AVPlayer *p = self.video.player;
+    if (!p) return;
+    [p seekToTime:CMTimeMakeWithSeconds(self.slider.value, 600)
+  toleranceBefore:CMTimeMakeWithSeconds(0.3, 600)
+      toleranceAfter:CMTimeMakeWithSeconds(0.3, 600)];
+}
+
+- (void)onMove:(UIPanGestureRecognizer *)g {
+    CGPoint t = [g translationInView:nil];
+    CGPoint c = CGPointMake(self.panel.center.x + t.x, self.panel.center.y + t.y);
+    CGRect sb = [UIScreen mainScreen].bounds;
+    CGFloat halfW = self.panel.bounds.size.width * 0.5;
+    CGFloat halfH = self.panel.bounds.size.height * 0.5;
+    c.x = MAX(halfW - 10.0, MIN(sb.size.width - halfW + 10.0, c.x));
+    c.y = MAX(halfH + 20.0, MIN(sb.size.height - halfH - 10.0, c.y));
+    self.panel.center = c;
+    [g setTranslation:CGPointZero inView:nil];
+
+    if (g.state == UIGestureRecognizerStateEnded) [self savePanelFrame];
+}
+
+- (void)onResize:(UIPanGestureRecognizer *)g {
+    CGPoint t = [g translationInView:nil];
+    [g setTranslation:CGPointZero inView:nil];
+
+    CGRect f = self.panel.frame;
+    CGFloat w = MAX(150.0, MIN([UIScreen mainScreen].bounds.size.width - f.origin.x - 6.0, f.size.width + t.x));
+    CGFloat h = MAX(90.0, MIN([UIScreen mainScreen].bounds.size.height - f.origin.y - 6.0, f.size.height + t.y));
+    self.panel.frame = CGRectMake(f.origin.x, f.origin.y, w, h);
+    [self layoutPanel];
+
+    if (g.state == UIGestureRecognizerStateEnded) [self savePanelFrame];
+}
+
+- (NSString *)mmss:(double)sec {
+    if (!isfinite(sec) || sec < 0) sec = 0;
+    int total = (int)sec;
+    return [NSString stringWithFormat:@"%d:%02d", total / 60, total % 60];
+}
+
+- (void)tick {
+    if (!self.visible) return;
+    AVPlayer *p = self.video.player;
+    if (!p) {
+        AVPlayerLayer *src = JBFindAppPlayerLayer();
+        if (src.player) self.video.player = src.player;
+        return;
+    }
+
+    AVPlayerItem *item = p.currentItem;
+    double dur = item ? CMTimeGetSeconds(item.duration) : 0.0;
+    double cur = CMTimeGetSeconds(p.currentTime);
+
+    if (!self.dragging && isfinite(dur) && dur > 0.5) {
+        self.slider.maximumValue = dur;
+        self.slider.value = isfinite(cur) ? cur : 0.0;
+    }
+    self.timeLabel.text = [NSString stringWithFormat:@"%@ / %@", [self mmss:cur], [self mmss:dur]];
+
+    static NSInteger tickCount = 0;
+    tickCount++;
+    if (tickCount % 4 == 0) {
+        NSString *title = JBFindDramaTitle();
+        self.titleLabel.text = title.length ? title : @"红果短剧";
+        self.epLabel.text = JBFindEpisodeInfo() ?: @"";
+    }
+}
+
+#pragma mark 手势代理：别抢进度条和按钮的触摸
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {
+    UIView *v = touch.view;
+    while (v) {
+        if ([v isKindOfClass:[UIControl class]]) return NO;
+        if (v == self.panel) break;
+        v = v.superview;
+    }
+    return YES;
+}
+
+@end
+
+static void JBToggleFloat(void) {
+    JBFloatController *c = [JBFloatController shared];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [c toggle];
+    });
+}
 
 #pragma mark - Hook：画中画状态
 
