@@ -10,9 +10,50 @@
 #import "JBPrefs.h"
 
 static NSHashTable *gPipTable;
+
+static NSString *JBLogPathBall(void) {
+    static NSString *p;
+    if (p) return p;
+    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    p = docs ? [docs stringByAppendingPathComponent:@"JiboPiP.log"] : @"/tmp/JiboPiP.log";
+    return p;
+}
+
+static void JBLogBall(NSString *fmt, ...) {
+    va_list ap; va_start(ap, fmt);
+    NSString *m = [[NSString alloc] initWithFormat:fmt arguments:ap];
+    va_end(ap);
+    NSLog(@"[JiboPiP] %@", m);
+    @autoreleasepool {
+        NSString *p = JBLogPathBall();
+        NSString *line = [m stringByAppendingString:@"\n"];
+        NSData *d = [line dataUsingEncoding:NSUTF8StringEncoding];
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSDictionary *a = [fm attributesOfItemAtPath:p error:NULL];
+        if (a && [a fileSize] > 200 * 1024) { [d writeToFile:p atomically:YES]; return; }
+        if (![fm fileExistsAtPath:p]) { [d writeToFile:p atomically:YES]; return; }
+        NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:p];
+        @try { [fh seekToEndOfFile]; [fh writeData:d]; } @catch (NSException *e) { (void)e; } @finally { [fh closeFile]; }
+    }
+}
+
+static NSArray *JBBallAllWindows(void) {
+    NSMutableArray *arr = [NSMutableArray array];
+    for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
+        if (![s isKindOfClass:[UIWindowScene class]]) continue;
+        for (UIWindow *w in ((UIWindowScene *)s).windows) {
+            if (!w.hidden) [arr addObject:w];
+        }
+    }
+    if (arr.count == 0) {
+        for (UIWindow *w in [UIApplication sharedApplication].windows) [arr addObject:w];
+    }
+    return arr;
+}
 static __weak AVPictureInPictureController *gLastPip;
 static AVPictureInPictureController *gOwnPip;
 static BOOL gPipActive;
+static void JBBallFailFeedback(void);
 
 #pragma mark - 基础
 
@@ -67,16 +108,21 @@ static AVPictureInPictureController *JBBallFindPip(void) {
     if (gLastPip) return gLastPip;
 
     // 没有现成的就自己造一个（红果自定义播放器里也能用）
-    UIWindow *win = nil;
-    for (UIWindow *w in [UIApplication sharedApplication].windows) {
-        if (!win) win = w;
-        if (w.isKeyWindow) { win = w; break; }
+    AVPlayerLayer *layer = nil;
+    CGFloat bestArea = 0;
+    for (UIWindow *w in JBBallAllWindows()) {
+        CALayer *pl = JBBallFindPlayerLayer(w.layer, 0);
+        if (![pl isKindOfClass:[AVPlayerLayer class]]) continue;
+        AVPlayerLayer *l = (AVPlayerLayer *)pl;
+        if (!l.player) continue;
+        CGRect r = l.bounds;
+        CGFloat area = r.size.width * r.size.height;
+        if (area > bestArea) { bestArea = area; layer = l; }
     }
-    if (!win) return nil;
-    CALayer *pl = JBBallFindPlayerLayer(win.layer, 0);
-    if (![pl isKindOfClass:[AVPlayerLayer class]]) return nil;
-    AVPlayerLayer *layer = (AVPlayerLayer *)pl;
-    if (!layer.player) return nil;
+    if (!layer) {
+        JBLogBall(@"没找到 AVPlayerLayer，无法新建画中画控制器");
+        return nil;
+    }
     gOwnPip = [[AVPictureInPictureController alloc] initWithPlayerLayer:layer];
     if (!gOwnPip) return nil;
     @try { gOwnPip.canStartPictureInPictureAutomaticallyFromInline = YES; } @catch (NSException *e) { (void)e; }
@@ -86,7 +132,8 @@ static AVPictureInPictureController *JBBallFindPip(void) {
 static void JBBallStartPipRetry(NSInteger left) {
     AVPictureInPictureController *c = JBBallFindPip();
     if (!c) {
-        NSLog(@"[红果小窗] 没找到画中画控制器");
+        JBLogBall(@"没找到画中画控制器");
+        JBBallFailFeedback();
         return;
     }
     if ([c isPictureInPictureActive]) return;
@@ -95,7 +142,8 @@ static void JBBallStartPipRetry(NSInteger left) {
         return;
     }
     if (left <= 0) {
-        NSLog(@"[红果小窗] 当前不可开小窗");
+        JBLogBall(@"当前不可开小窗（isPictureInPicturePossible = NO）");
+        JBBallFailFeedback();
         return;
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.55 * NSEC_PER_SEC)),
@@ -207,6 +255,7 @@ static void JBBallTogglePip(void) {
 @property (nonatomic, assign) BOOL showed;
 + (instancetype)shared;
 - (void)sync;
+- (void)failFeedback;
 @end
 
 static __weak JBBallController *gBallCtrl;
@@ -306,7 +355,15 @@ static __weak JBBallController *gBallCtrl;
     [d synchronize];
 }
 
+- (void)failFeedback {
+    CAKeyframeAnimation *shake = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.x"];
+    shake.values = @[@0.0, @-7.0, @7.0, @-4.0, @4.0, @0.0];
+    shake.duration = 0.36;
+    [self.ball.layer addAnimation:shake forKey:@"jb.shake"];
+}
+
 - (void)onTap {
+    JBLogBall(@"点击悬浮球");
     JBBallTogglePip();
     self.ball.active = gPipActive;
     // 0.8s 后按真实状态校正
@@ -365,6 +422,12 @@ static __weak JBBallController *gBallCtrl;
 
 @end
 
+static void JBBallFailFeedback(void) {
+    JBBallController *c = gBallCtrl;
+    if (!c) return;
+    dispatch_async(dispatch_get_main_queue(), ^{ [c failFeedback]; });
+}
+
 static void JBBallSync(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         [[JBBallController shared] sync];
@@ -417,5 +480,5 @@ static void JBBallSync(void) {
         (void)n;
         JBBallSync();
     }];
-    NSLog(@"[红果小窗] 悬浮球已加载");
+    JBLogBall(@"=== 悬浮球已加载 ===");
 }
