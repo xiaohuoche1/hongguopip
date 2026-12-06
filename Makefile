@@ -25,7 +25,7 @@ include $(THEOS)/makefiles/common.mk
 
 # ---- tweak 实例：注入 com.phoenix.video ----
 TWEAK_NAME = JiboPiP
-JiboPiP_FILES = JiboPiP/Tweak.xm JiboPiP/SSEnhance.xm JiboPiP/HongguoUI.xm JiboPiP/JBPrefs.m
+JiboPiP_FILES = JiboPiP/Tweak.xm JiboPiP/SSEnhance.xm JiboPiP/HongguoUI.xm JiboPiP/JBBall.xm JiboPiP/JBPrefs.m
 JiboPiP_FRAMEWORKS = UIKit AVKit AVFoundation QuartzCore CoreGraphics CoreFoundation
 JiboPiP_CFLAGS = -IJiboPiP -fobjc-arc -Wno-unused-parameter -Wno-deprecated-declarations -Wno-unused-function
 
