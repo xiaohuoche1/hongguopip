@@ -1,233 +1,14 @@
-#import "JBPPrefListController.h"
+#import <Preferences/PSListController.h>
+#import <Preferences/PSSpecifier.h>
 #import "JBPrefs.h"
 
-
-/// 发通知只用 CoreFoundation，避免额外动态库依赖导致设置进程加载 bundle 失败
 static void JBPostPrefsChanged(void) {
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-                                         (__bridge CFStringRef)[NSString stringWithUTF8String:kJBPrefsChanged],
-                                         NULL, NULL, true);
+                                        (__bridge CFStringRef)[NSString stringWithUTF8String:kJBPrefsChanged],
+                                        NULL, NULL, true);
 }
 
-#import "JBPrefs.h"
-#import <QuartzCore/QuartzCore.h>
-
-#pragma mark - 顶部卡片
-
-/// 设置页顶部卡片：图标 + 名称 + 版本 + 悬浮球实时预览
-@interface JBHeaderView : UIView
-@property (nonatomic, strong) CAGradientLayer *grad;
-@property (nonatomic, strong) UIImageView *iconView;
-@property (nonatomic, strong) UILabel *titleLabel;
-@property (nonatomic, strong) UILabel *subLabel;
-@property (nonatomic, strong) UILabel *verLabel;
-@property (nonatomic, strong) UIView *ballView;
-@property (nonatomic, strong) CAGradientLayer *ballGrad;
-@property (nonatomic, strong) UILabel *ballText;
-@property (nonatomic, strong) UILabel *metaLabel;
-@property (nonatomic, strong) NSMutableArray<UILabel *> *pillViews;
-- (void)refresh;
-@end
-
-@implementation JBHeaderView
-
-- (instancetype)initWithFrame:(CGRect)frame {
-    self = [super initWithFrame:frame];
-    if (self) {
-        self.backgroundColor = [UIColor clearColor];
-
-        _grad = [CAGradientLayer layer];
-        _grad.startPoint = CGPointMake(0.0, 0.0);
-        _grad.endPoint = CGPointMake(1.0, 1.0);
-        _grad.colors = @[(id)[UIColor colorWithRed:1.00 green:0.18 blue:0.18 alpha:1.0].CGColor,
-                         (id)[UIColor colorWithRed:1.00 green:0.45 blue:0.22 alpha:1.0].CGColor];
-        _grad.cornerRadius = 22.0;
-        [self.layer insertSublayer:_grad atIndex:0];
-
-        self.layer.shadowColor = [UIColor blackColor].CGColor;
-        self.layer.shadowOpacity = 0.16;
-        self.layer.shadowRadius = 12.0;
-        self.layer.shadowOffset = CGSizeMake(0, 5);
-
-        _iconView = [[UIImageView alloc] initWithFrame:CGRectZero];
-        _iconView.contentMode = UIViewContentModeScaleAspectFit;
-        _iconView.layer.cornerRadius = 14.0;
-        _iconView.clipsToBounds = YES;
-        NSBundle *b = [NSBundle bundleForClass:[JBHeaderView class]];
-        UIImage *icon = [UIImage imageNamed:@"Icon@3x.png" inBundle:b compatibleWithTraitCollection:nil];
-        if (!icon) icon = [UIImage imageNamed:@"Icon@2x.png" inBundle:b compatibleWithTraitCollection:nil];
-        if (!icon) icon = [UIImage imageNamed:@"Icon" inBundle:b compatibleWithTraitCollection:nil];
-        _iconView.image = icon;
-        [self addSubview:_iconView];
-
-        _titleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-        _titleLabel.text = @"红果小窗";
-        _titleLabel.textColor = [UIColor whiteColor];
-        _titleLabel.font = [UIFont systemFontOfSize:23.0 weight:UIFontWeightBold];
-        [self addSubview:_titleLabel];
-
-        _subLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-        _subLabel.text = @"悬浮球 · 纯视频 · 一键小窗";
-        _subLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.88];
-        _subLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium];
-        [self addSubview:_subLabel];
-
-        _verLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-        _verLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.95];
-        _verLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
-        _verLabel.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.20];
-        _verLabel.textAlignment = NSTextAlignmentCenter;
-        _verLabel.layer.cornerRadius = 9.0;
-        _verLabel.clipsToBounds = YES;
-        [self addSubview:_verLabel];
-
-        // 悬浮球实时预览
-        _ballView = [[UIView alloc] initWithFrame:CGRectZero];
-        _ballView.backgroundColor = [UIColor clearColor];
-        _ballView.layer.shadowColor = [UIColor blackColor].CGColor;
-        _ballView.layer.shadowOpacity = 0.30;
-        _ballView.layer.shadowRadius = 5.0;
-        _ballView.layer.shadowOffset = CGSizeMake(0, 2);
-
-        _ballGrad = [CAGradientLayer layer];
-        _ballGrad.startPoint = CGPointMake(0.0, 0.0);
-        _ballGrad.endPoint = CGPointMake(1.0, 1.0);
-        [_ballView.layer insertSublayer:_ballGrad atIndex:0];
-
-        _ballText = [[UILabel alloc] initWithFrame:CGRectZero];
-        _ballText.text = @"红果";
-        _ballText.textColor = [UIColor whiteColor];
-        _ballText.textAlignment = NSTextAlignmentCenter;
-        [_ballView addSubview:_ballText];
-        [self addSubview:_ballView];
-
-        _pillViews = [NSMutableArray array];
-        for (NSInteger i = 0; i < 3; i++) {
-            UILabel *pill = [[UILabel alloc] initWithFrame:CGRectZero];
-            pill.textColor = [UIColor whiteColor];
-            pill.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold];
-            pill.textAlignment = NSTextAlignmentCenter;
-            pill.layer.cornerRadius = 10.0;
-            pill.clipsToBounds = YES;
-            [_pillViews addObject:pill];
-            [self addSubview:pill];
-        }
-
-        _metaLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-        _metaLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.85];
-        _metaLabel.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightRegular];
-        [self addSubview:_metaLabel];
-
-        [self refresh];
-    }
-    return self;
-}
-
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    CGFloat w = self.bounds.size.width;
-    CGFloat h = self.bounds.size.height;
-    self.grad.frame = CGRectMake(0, 0, w, h);
-
-    CGFloat pad = 18.0;
-    self.iconView.frame = CGRectMake(pad, pad - 2.0, 54.0, 54.0);
-
-    CGFloat textX = pad + 54.0 + 12.0;
-    CGFloat ballSide = [self previewSide];
-    CGFloat textW = MAX(60.0, w - textX - pad - ballSide - 14.0);
-
-    self.titleLabel.frame = CGRectMake(textX, pad - 4.0, textW, 28.0);
-    self.subLabel.frame = CGRectMake(textX, pad + 22.0, textW, 18.0);
-    self.verLabel.frame = CGRectMake(textX, pad + 44.0, 62.0, 18.0);
-
-    self.ballView.frame = CGRectMake(w - pad - ballSide, (h - ballSide) * 0.5 - 6.0, ballSide, ballSide);
-    self.ballView.layer.cornerRadius = ballSide * 0.5;
-    self.ballGrad.frame = self.ballView.bounds;
-    self.ballGrad.cornerRadius = ballSide * 0.5;
-    self.ballText.frame = self.ballView.bounds;
-    self.ballText.font = [UIFont systemFontOfSize:ballSide * 0.30 weight:UIFontWeightHeavy];
-
-    CGFloat pillY = 96.0;
-    CGFloat pillH = 21.0;
-    CGFloat pillX = pad;
-    for (UILabel *pill in self.pillViews) {
-        CGSize need = [pill sizeThatFits:CGSizeMake(CGFLOAT_MAX, pillH)];
-        CGFloat pw = MAX(46.0, need.width + 22.0);
-        pill.frame = CGRectMake(pillX, pillY, pw, pillH);
-        pillX += pw + 7.0;
-    }
-
-    self.metaLabel.frame = CGRectMake(pad, h - 32.0, w - pad * 2.0, 16.0);
-}
-
-- (CGFloat)previewSide {
-    // 预览球按设置值等比缩放，最大 78pt，肉眼可辨大小变化
-    CGFloat s = [JBPrefs doubleKey:kJBBallSize default:46.0];
-    if (s < 30.0) s = 46.0;
-    CGFloat side = s * 1.15;   // 卡片里放大一点，便于对比
-    return MAX(46.0, MIN(78.0, side));
-}
-
-- (void)refresh {
-    NSBundle *b = [NSBundle bundleForClass:[JBHeaderView class]];
-    NSString *ver = [[b infoDictionary] objectForKey:@"CFBundleShortVersionString"] ?: @"0.8.5";
-    self.verLabel.text = [NSString stringWithFormat:@" v%@ ", ver];
-
-    BOOL ballOn  = [JBPrefs boolKey:"JBShowBall" default:YES];
-    BOOL cleanOn = [JBPrefs boolKey:"JBHideBelow" default:YES];
-    BOOL ssOn    = [JBPrefs boolKey:"JBSSEnabled" default:YES];
-
-    NSArray *titles = @[@"悬浮球", @"纯视频", @"SS 增强"];
-    NSArray *states = @[@(ballOn), @(cleanOn), @(ssOn)];
-    for (NSInteger i = 0; i < self.pillViews.count; i++) {
-        UILabel *pill = self.pillViews[i];
-        BOOL on = [states[i] boolValue];
-        pill.text = [NSString stringWithFormat:@"%@ %@", titles[i], on ? @"开" : @"关"];
-        pill.backgroundColor = on ? [UIColor colorWithWhite:1.0 alpha:0.24]
-                                  : [UIColor colorWithWhite:1.0 alpha:0.10];
-        pill.textColor = [UIColor colorWithWhite:1.0 alpha:on ? 1.0 : 0.62];
-    }
-
-    self.metaLabel.text = @"作者 季伯腾 · 适配 iOS 15.0 – 17.3.1";
-
-    BOOL on = [JBPrefs boolKey:kJBEnabled default:YES] && ballOn;
-    NSString *ballText = [JBPrefs stringKey:kJBBallText default:@"红果"];
-    self.ballText.text = ballText.length > 3 ? [ballText substringToIndex:3] : ballText;
-
-    NSInteger theme = [JBPrefs intKey:kJBTheme default:0];
-    if (on) {
-        if (theme == 1) {
-            self.ballGrad.colors = @[(id)[UIColor colorWithWhite:0.13 alpha:1.0].CGColor,
-                                     (id)[UIColor colorWithWhite:0.24 alpha:1.0].CGColor];
-            self.ballText.textColor = [UIColor whiteColor];
-        } else if (theme == 2) {
-            self.ballGrad.colors = @[(id)[UIColor colorWithWhite:1.00 alpha:1.0].CGColor,
-                                     (id)[UIColor colorWithWhite:0.92 alpha:1.0].CGColor];
-            self.ballText.textColor = [UIColor colorWithWhite:0.12 alpha:1.0];
-        } else {
-            self.ballGrad.colors = @[(id)[UIColor colorWithRed:1.00 green:0.23 blue:0.19 alpha:1.0].CGColor,
-                                     (id)[UIColor colorWithRed:1.00 green:0.42 blue:0.27 alpha:1.0].CGColor];
-            self.ballText.textColor = [UIColor whiteColor];
-        }
-        self.ballView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.55].CGColor;
-        self.ballView.layer.borderWidth = 1.5;
-        self.ballView.alpha = [JBPrefs doubleKey:kJBBallAlpha default:1.0];
-    } else {
-        self.ballGrad.colors = @[(id)[UIColor colorWithWhite:0.55 alpha:1.0].CGColor,
-                                 (id)[UIColor colorWithWhite:0.72 alpha:1.0].CGColor];
-        self.ballView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.30].CGColor;
-        self.ballView.layer.borderWidth = 1.0;
-        self.ballView.alpha = 0.75;
-    }
-    [self setNeedsLayout];
-}
-
-@end
-
-#pragma mark - 设置控制器
-
-@interface JBPPrefListController ()
-@property (nonatomic, strong) JBHeaderView *jbHeader;
+@interface JBPPrefListController : PSListController
 @end
 
 @implementation JBPPrefListController
@@ -239,99 +20,18 @@ static void JBPostPrefsChanged(void) {
     return _specifiers;
 }
 
-/// PSListController 的表格属性叫 table；tableView 在这里是未实现的 selector，直接发过去会崩。
-- (UITableView *)jbTable {
-    @try {
-        id t = [self valueForKey:@"table"];
-        if ([t isKindOfClass:[UITableView class]]) return (UITableView *)t;
-    } @catch (NSException *e) {
-        (void)e;
-    }
-    for (UIView *v in self.view.subviews) {
-        if ([v isKindOfClass:[UITableView class]]) return (UITableView *)v;
-    }
-    return nil;
-}
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    @try {
-        UITableView *t = [self jbTable];
-        t.separatorColor = [UIColor colorWithWhite:0.85 alpha:1.0];
-        [self installHeader];
-    } @catch (NSException *e) {
-        NSLog(@"[JiboPiP] 设置页初始化异常：%@", e.reason);
-    }
-}
-
-- (void)viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    @try {
-        [self installHeader];
-        [self.jbHeader refresh];
-    } @catch (NSException *e) {
-        NSLog(@"[JiboPiP] 设置页刷新异常：%@", e.reason);
-    }
-}
-
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];
-    [self layoutHeader];
-}
-
-- (void)installHeader {
-    if (self.jbHeader) return;
-    UITableView *t = [self jbTable];
-    if (!t) return;
-    CGFloat w = t.bounds.size.width;
-    if (w < 1.0) w = 375.0;
-    JBHeaderView *h = [[JBHeaderView alloc] initWithFrame:CGRectMake(0, 0, w, 172.0)];
-    self.jbHeader = h;
-    t.tableHeaderView = h;
-}
-
-- (void)layoutHeader {
-    JBHeaderView *h = self.jbHeader;
-    if (!h) return;
-    UITableView *t = [self jbTable];
-    if (!t) return;
-    CGFloat w = t.bounds.size.width;
-    if (w < 1.0) return;
-    CGRect f = h.frame;
-    if (fabs(f.size.width - w) < 0.5) return;
-    f.size.width = w;
-    h.frame = f;
-    h.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    [h setNeedsLayout];
-}
-
-/// 任意开关 / 滑杆变化后：同步写一份到全局域（红果进程才读得到），再通知它重新加载
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
     [super setPreferenceValue:value specifier:specifier];
     @try {
         NSString *key = [specifier propertyForKey:@"key"];
         if (key.length > 0) {
-            JBPostPrefsChanged();      // 只发通知，写入交给 PSListController 的标准流程
+            JBPostPrefsChanged();
             NSLog(@"[JiboPiP] 设置变更 %@ = %@", key, value);
         }
         [JBPrefs invalidate];
-        [self.jbHeader refresh];
     } @catch (NSException *e) {
         NSLog(@"[JiboPiP] 设置写入异常：%@", e.reason);
     }
-}
-
-- (void)resetDefaults:(PSSpecifier *)spec {
-    NSUserDefaults *defs = [JBPrefs defaults];
-    NSDictionary *dict = [defs persistentDomainForName:[NSString stringWithUTF8String:kJBSuiteName]];
-    for (NSString *key in dict.allKeys) {
-        [defs removeObjectForKey:key];
-    }
-    [defs synchronize];
-    [JBPrefs invalidate];
-    JBPostPrefsChanged();
-    NSLog(@"[JiboPiP] 已恢复默认 %lu 项", (unsigned long)dict.count);
-    [self.jbHeader refresh];
 }
 
 - (void)showSponsor {
@@ -417,7 +117,6 @@ static void JBPostPrefsChanged(void) {
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 
-/// 加入 QQ 群：优先群名片深链，失败退回网页
 - (void)joinQQGroup {
     NSURL *qq = [NSURL URLWithString:@"mqqapi://card/show_pslcard?src_type=internal"
                                      @"&version=1&uin=934601686&card_type=group&source=qrcode"];
