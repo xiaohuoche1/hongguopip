@@ -62,6 +62,18 @@
 			<key>cell</key>
 			<string>PSSwitchCell</string>
 			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.jiboteng.hongguopip</string>
+			<key>key</key>
+			<string>JBBlockRiskAlert</string>
+			<key>label</key>
+			<string>拦截访问被拒绝弹窗</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
 			<false/>
 			<key>defaults</key>
 			<string>com.jiboteng.hongguopip</string>
