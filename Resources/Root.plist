@@ -24,6 +24,54 @@
 		</dict>
 		<dict>
 			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.jiboteng.hongguopip</string>
+			<key>key</key>
+			<string>JBNoSplashAd</string>
+			<key>label</key>
+			<string>去开屏广告</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.jiboteng.hongguopip</string>
+			<key>key</key>
+			<string>JBNoShakeAd</string>
+			<key>label</key>
+			<string>禁止摇一摇跳转广告</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.jiboteng.hongguopip</string>
+			<key>key</key>
+			<string>JBNoUpdateAlert</string>
+			<key>label</key>
+			<string>屏蔽更新弹窗</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.jiboteng.hongguopip</string>
+			<key>key</key>
+			<string>JBDefaultMute</string>
+			<key>label</key>
+			<string>默认静音播放</string>
+		</dict>
+		<dict>
+			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
 			<string>支持作者</string>

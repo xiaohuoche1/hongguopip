@@ -7,7 +7,6 @@
 		<key>Bundles</key>
 		<array>
 			<string>com.phoenix.video</string>
-			<string>com.luna.music</string>
 		</array>
 	</dict>
 </dict>
