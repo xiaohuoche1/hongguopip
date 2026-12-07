@@ -1,4 +1,4 @@
-name: Build 红果小窗 Deb
+name: Build 红果增强 Deb
 
 # macOS runner + Xcode 工具链，设置包编 arm64+arm64e 双切片，出 rootless / roothide 双包。
 
@@ -82,7 +82,7 @@ jobs:
           set -e
           if [ "$SCHEME" = "rootless" ]; then LABEL="无根"; else LABEL="隐根"; fi
           SRC=$(ls -1t packages/*.deb | head -1)
-          OUT="packages/红果小窗-${VER}-测试-${LABEL}.deb"
+          OUT="packages/红果增强-${VER}-测试-${LABEL}.deb"
           mv "$SRC" "$OUT"
           echo "OUT=$OUT" >> $GITHUB_ENV
           ls -lh packages/
