@@ -1,4 +1,4 @@
-# 红果小窗 / JiboPiP —— 悬浮球 + 画中画小窗控制（注入红果 App 进程）
+# 红果增强 / JiboPiP —— 悬浮球 + 画中画小窗控制（注入红果 App 进程）
 #
 # 无根 (rootless)：
 #   make clean package THEOS_PACKAGE_SCHEME=rootless THEOS_PACKAGE_DEBUG=0
